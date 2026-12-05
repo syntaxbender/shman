@@ -4,6 +4,12 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/gpg.sh
+source "$REPO_ROOT/lib/gpg.sh"
+# shellcheck source=../../lib/packages.sh
+source "$REPO_ROOT/lib/packages.sh"
+# shellcheck source=../../lib/user.sh
+source "$REPO_ROOT/lib/user.sh"
 
 PROFILE=""
 SERVER_USER=""
@@ -15,10 +21,6 @@ SERVER_GPG_EMAIL=""
 SERVER_PUB_OUT=""
 HMAC_FILE=""
 EXISTING_SERVER_KEY_FPR=""
-SERVER_KEY_EXISTS=""
-SERVER_PUB_EXISTS=""
-HMAC_EXISTS=""
-SERVER_KEY_SPEC_FILE=""
 SERVER_KEY_ID=""
 
 collect_inputs() {
@@ -27,13 +29,14 @@ collect_inputs() {
 
   read -rp "Server SSH kullanıcısı [${SUDO_USER:-ubuntu}]: " SERVER_USER
   SERVER_USER="${SERVER_USER:-${SUDO_USER:-ubuntu}}"
+  user_is_valid_name "$SERVER_USER" || die "Geçersiz kullanıcı adı: $SERVER_USER"
 
   read -rsp "Server GPG passphrase (boş olabilir): " SERVER_GPG_PASS
   echo
 }
 
 derive_paths() {
-  SERVER_HOME="$(eval echo "~$SERVER_USER")"
+  SERVER_HOME="$(user_get_home "$SERVER_USER")"
   [[ -d "$SERVER_HOME" ]] || die "Kullanıcı home dizini bulunamadı: $SERVER_HOME"
 
   SERVER_GPG_NAME="server-${PROFILE}"
@@ -54,54 +57,37 @@ prepare_gpg_home() {
   chmod 700 "$ROOT_GPG_HOME"
 }
 
-detect_existing_artifacts() {
-  info "Çakışma kontrolleri yapılıyor..."
-
-  EXISTING_SERVER_KEY_FPR="$(
-    gpg --homedir "$ROOT_GPG_HOME" --with-colons --list-secret-keys "$SERVER_GPG_EMAIL" 2>/dev/null |
-      awk -F: '/^fpr:/ {print $10; exit}' || true
-  )"
-
-  [[ -n "$EXISTING_SERVER_KEY_FPR" ]] && SERVER_KEY_EXISTS="yes"
-  [[ -e "$SERVER_PUB_OUT" ]] && SERVER_PUB_EXISTS="yes"
-  [[ -e "$HMAC_FILE" ]] && HMAC_EXISTS="yes"
-}
-
 remove_existing_artifacts() {
-  local overwrite_prepare
+  local have_public_key=0 have_hmac=0
 
-  if [[ -z "$SERVER_KEY_EXISTS" && -z "$SERVER_PUB_EXISTS" && -z "$HMAC_EXISTS" ]]; then
+  EXISTING_SERVER_KEY_FPR="$(gpg_secret_key_fingerprint "$ROOT_GPG_HOME" "$SERVER_GPG_EMAIL" || true)"
+  [[ ! -e "$SERVER_PUB_OUT" && ! -L "$SERVER_PUB_OUT" ]] || have_public_key=1
+  [[ ! -e "$HMAC_FILE" && ! -L "$HMAC_FILE" ]] || have_hmac=1
+  if [[ -z "$EXISTING_SERVER_KEY_FPR" ]] && (( !have_public_key && !have_hmac )); then
     return 0
   fi
 
   warn "Bu profile ait mevcut key/dosyalar bulundu."
-  [[ -n "$SERVER_KEY_EXISTS" ]] && echo "  - Server secret key: $SERVER_GPG_EMAIL"
-  [[ -n "$SERVER_PUB_EXISTS" ]] && echo "  - Server public key dosyası: $SERVER_PUB_OUT"
-  [[ -n "$HMAC_EXISTS" ]] && echo "  - HMAC dosyası: $HMAC_FILE"
+  [[ -n "$EXISTING_SERVER_KEY_FPR" ]] && echo "  - Server secret key: $SERVER_GPG_EMAIL"
+  (( have_public_key )) && echo "  - Server public key dosyası: $SERVER_PUB_OUT"
+  (( have_hmac )) && echo "  - HMAC dosyası: $HMAC_FILE"
   echo
 
-  read -rp "Overwrite edilsin mi? [y/N]: " overwrite_prepare
-  overwrite_prepare="${overwrite_prepare:-N}"
-  [[ "$overwrite_prepare" =~ ^[Yy]$ ]] || die "Kullanıcı iptal etti. Overwrite yapılmadı."
+  ask_default_no "Overwrite edilsin mi?" ||
+    die "Kullanıcı iptal etti. Overwrite yapılmadı."
 
-  if [[ -n "$SERVER_KEY_EXISTS" ]]; then
-    gpg --homedir "$ROOT_GPG_HOME" --batch --yes --delete-secret-and-public-key "$EXISTING_SERVER_KEY_FPR"
+  if [[ -n "$EXISTING_SERVER_KEY_FPR" ]]; then
+    gpg_delete_key "$ROOT_GPG_HOME" "$EXISTING_SERVER_KEY_FPR"
   fi
-  [[ -n "$SERVER_PUB_EXISTS" ]] && rm -f "$SERVER_PUB_OUT"
-  [[ -n "$HMAC_EXISTS" ]] && rm -f "$HMAC_FILE"
+  (( !have_public_key )) || rm -f -- "$SERVER_PUB_OUT"
+  (( !have_hmac )) || rm -f -- "$HMAC_FILE"
 }
 
 validate_dependencies() {
-  local package
-  local status
-
-  require_commands gpg openssl awk mktemp tr chown chmod rm dpkg-query
-
-  for package in fwknop-server fwknop-client gnupg iptables-persistent netfilter-persistent openssl; do
-    status="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)"
-    [[ "$status" == "install ok installed" ]] ||
-      die "$package kurulu değil. Önce çalıştır: sudo ./server/install.sh --fwknop"
-  done
+  require_commands gpg openssl awk cut tr chown chmod rm
+  require_packages \
+    "sudo ./server/install.sh --fwknop" \
+    fwknop-server fwknop-client gnupg iptables-persistent netfilter-persistent openssl
 }
 
 disable_ufw() {
@@ -118,37 +104,9 @@ disable_ufw() {
 
 create_server_gpg_key() {
   info "Server GPG key root keyring altında oluşturuluyor (RSA/RSA 2048, 1y)."
-  SERVER_KEY_SPEC_FILE="$(mktemp)"
-  cat >"$SERVER_KEY_SPEC_FILE" <<EOF
-Key-Type: RSA
-Key-Length: 2048
-Subkey-Type: RSA
-Subkey-Length: 2048
-Name-Real: $SERVER_GPG_NAME
-Name-Email: $SERVER_GPG_EMAIL
-Expire-Date: 1y
-EOF
-
-  if [[ -z "$SERVER_GPG_PASS" ]]; then
-    echo "%no-protection" >>"$SERVER_KEY_SPEC_FILE"
-  fi
-  echo "%commit" >>"$SERVER_KEY_SPEC_FILE"
-
-  if [[ -n "$SERVER_GPG_PASS" ]]; then
-    gpg --homedir "$ROOT_GPG_HOME" --batch --pinentry-mode loopback --passphrase "$SERVER_GPG_PASS" \
-      --generate-key "$SERVER_KEY_SPEC_FILE"
-  else
-    gpg --homedir "$ROOT_GPG_HOME" --batch --pinentry-mode loopback \
-      --generate-key "$SERVER_KEY_SPEC_FILE"
-  fi
-  rm -f -- "$SERVER_KEY_SPEC_FILE"
-  SERVER_KEY_SPEC_FILE=""
-
-  SERVER_KEY_ID="$(
-    gpg --homedir "$ROOT_GPG_HOME" --list-secret-keys --with-colons "$SERVER_GPG_EMAIL" |
-      awk -F: '/^sec:/ {print $5; exit}'
-  )"
-  [[ -n "$SERVER_KEY_ID" ]] || die "Server GPG key ID bulunamadı."
+  gpg_generate_rsa_key \
+    "$ROOT_GPG_HOME" "$SERVER_GPG_NAME" "$SERVER_GPG_EMAIL" "$SERVER_GPG_PASS"
+  SERVER_KEY_ID="$(gpg_secret_key_id "$ROOT_GPG_HOME" "$SERVER_GPG_EMAIL")" || die "Server GPG key ID bulunamadı."
 }
 
 export_server_public_key() {
@@ -200,12 +158,6 @@ Server finalize adımında interface ve SPA port bilgisi istenecek.
 EOF
 }
 
-cleanup() {
-  if [[ -n "$SERVER_KEY_SPEC_FILE" ]]; then
-    rm -f -- "$SERVER_KEY_SPEC_FILE"
-  fi
-}
-
 main() {
   require_root
   validate_dependencies
@@ -213,7 +165,6 @@ main() {
   derive_paths
   print_derived_values
   prepare_gpg_home
-  detect_existing_artifacts
   remove_existing_artifacts
   disable_ufw
   create_server_gpg_key
@@ -222,5 +173,4 @@ main() {
   print_completion_summary
 }
 
-trap cleanup EXIT
 main "$@"

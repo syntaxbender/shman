@@ -6,6 +6,12 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../../lib/config.sh
 source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/gpg.sh
+source "$REPO_ROOT/lib/gpg.sh"
+# shellcheck source=../../lib/netfilter.sh
+source "$REPO_ROOT/lib/netfilter.sh"
+# shellcheck source=../../lib/user.sh
+source "$REPO_ROOT/lib/user.sh"
 
 upsert_conf_line() {
   local conf_file="$1"
@@ -64,6 +70,7 @@ CLIENT_FPR_CSV=""
 SERVER_GPG_PW_CFG=""
 HMAC_KEY=""
 FWKNOPD_CONF="/etc/fwknop/fwknopd.conf"
+FWKNOPD_CONF_STAGE=""
 INPUT_POLICY=""
 SPA_RULE_FOUND=""
 SSH_RULE_SPECS=()
@@ -74,24 +81,27 @@ collect_inputs() {
 
   read -rp "Server SSH kullanıcısı [${SUDO_USER:-ubuntu}]: " SERVER_USER
   SERVER_USER="${SERVER_USER:-${SUDO_USER:-ubuntu}}"
+  user_is_valid_name "$SERVER_USER" || die "Geçersiz kullanıcı adı: $SERVER_USER"
 
   read -rp "Açılıp kapatılacak olan SSH portu [22]: " SSH_PORT
   SSH_PORT="${SSH_PORT:-22}"
-  [[ "$SSH_PORT" =~ ^[0-9]+$ ]] || die "SSH port numerik olmalı."
+  is_valid_port "$SSH_PORT" || die "Geçersiz SSH portu: $SSH_PORT"
+  SSH_PORT="$((10#$SSH_PORT))"
 
   read -rp "Network interface for fwknopd.conf [ens0]: " PCAP_INTF
   PCAP_INTF="${PCAP_INTF:-ens0}"
 
   read -rp "fwknop UDP port [62201]: " SPA_PORT
   SPA_PORT="${SPA_PORT:-62201}"
-  [[ "$SPA_PORT" =~ ^[0-9]+$ ]] || die "SPA port numerik olmalı."
+  is_valid_port "$SPA_PORT" || die "Geçersiz SPA portu: $SPA_PORT"
+  SPA_PORT="$((10#$SPA_PORT))"
 
   read -rsp "Server GPG passphrase (boş olabilir): " SERVER_GPG_PASS
   echo
 }
 
 derive_paths() {
-  SERVER_HOME="$(eval echo "~$SERVER_USER")"
+  SERVER_HOME="$(user_get_home "$SERVER_USER")"
   CLIENT_PUB="$SERVER_HOME/fwknop-${PROFILE}-client-pub.asc"
   HMAC_FILE="$SERVER_HOME/fwknop-${PROFILE}-hmac.key"
   SERVER_GPG_EMAIL="server-${PROFILE}@fwknop.local"
@@ -118,84 +128,58 @@ prepare_root_gpg_home() {
 
 load_server_private_key() {
   info "Root GPG keyring içinde server private key aranıyor..."
-  SERVER_KEY_ID="$(
-    gpg --homedir "$ROOT_GPG_HOME" --list-secret-keys --with-colons "$SERVER_GPG_EMAIL" |
-      awk -F: '/^sec:/ {print $5; exit}'
-  )"
-  [[ -n "$SERVER_KEY_ID" ]] || die "Root keyring içinde server secret key bulunamadı: $SERVER_GPG_EMAIL
+  SERVER_KEY_ID="$(gpg_secret_key_id "$ROOT_GPG_HOME" "$SERVER_GPG_EMAIL")" ||
+    die "Root keyring içinde server secret key bulunamadı: $SERVER_GPG_EMAIL
 
 Önce ./server/config/fwknop_prepare.sh adımını çalıştır veya key'i root keyring'e import et."
 }
 
 load_client_public_key_id() {
   info "Client public key ID okunuyor..."
-  CLIENT_KEY_ID="$(
-    gpg --homedir "$ROOT_GPG_HOME" --show-keys --with-colons "$CLIENT_PUB" |
-      awk -F: '/^pub:/ {print $5; exit}'
-  )"
-  [[ -n "$CLIENT_KEY_ID" ]] || die "Client public key ID bulunamadı."
+  CLIENT_KEY_ID="$(gpg_public_key_id_from_file "$ROOT_GPG_HOME" "$CLIENT_PUB")" ||
+    die "Client public key ID bulunamadı."
 }
 
 remove_existing_client_key() {
-  local overwrite_client_key
   local existing_client_key_fpr
 
-  if ! gpg --homedir "$ROOT_GPG_HOME" --list-keys "$CLIENT_KEY_ID" >/dev/null 2>&1; then
+  if ! existing_client_key_fpr="$(gpg_public_key_fingerprint "$ROOT_GPG_HOME" "$CLIENT_KEY_ID")"; then
     return 0
   fi
 
   warn "Root GPG keyring içinde bu client public key zaten var: $CLIENT_KEY_ID"
-  read -rp "Overwrite edilsin mi? [y/N]: " overwrite_client_key
-  overwrite_client_key="${overwrite_client_key:-N}"
-  [[ "$overwrite_client_key" =~ ^[Yy]$ ]] || die "Kullanıcı iptal etti. Client key overwrite edilmedi."
+  ask_default_no "Overwrite edilsin mi?" ||
+    die "Kullanıcı iptal etti. Client key overwrite edilmedi."
 
-  existing_client_key_fpr="$(
-    gpg --homedir "$ROOT_GPG_HOME" --with-colons --list-keys "$CLIENT_KEY_ID" |
-      awk -F: '/^fpr:/ {print $10; exit}'
-  )"
-  [[ -n "$existing_client_key_fpr" ]] || die "Mevcut client key fingerprint bulunamadı."
-  gpg --homedir "$ROOT_GPG_HOME" --batch --yes --delete-secret-and-public-key "$existing_client_key_fpr"
+  gpg_delete_key "$ROOT_GPG_HOME" "$existing_client_key_fpr"
 }
 
 import_and_sign_client_key() {
   info "Client public key root GPG home'a import ediliyor..."
   gpg --homedir "$ROOT_GPG_HOME" --import "$CLIENT_PUB"
 
-  CLIENT_KEY_FPR="$(
-    gpg --homedir "$ROOT_GPG_HOME" --with-colons --list-keys "$CLIENT_KEY_ID" |
-      awk -F: '/^fpr:/ {print $10; exit}'
-  )"
+  CLIENT_FPR_CSV="$(
+    gpg_in_home "$ROOT_GPG_HOME" --with-colons --show-keys -- "$CLIENT_PUB" |
+      awk -F: '$1 == "fpr" && $10 != "" && !seen[$10]++ { print $10 }' |
+      paste -sd, -
+  )" || die "Client public key fingerprint listesi üretilemedi."
+  CLIENT_KEY_FPR="${CLIENT_FPR_CSV%%,*}"
   [[ -n "$CLIENT_KEY_FPR" ]] || die "Client public key fingerprint bulunamadı."
 
-  CLIENT_FPR_CSV="$(
-    gpg --homedir "$ROOT_GPG_HOME" --show-keys --with-colons "$CLIENT_PUB" |
-      awk -F: '/^fpr:/ {print $10}' |
-      awk '!seen[$0]++' |
-      paste -sd, -
-  )"
-  [[ -n "$CLIENT_FPR_CSV" ]] || die "Client public key fingerprint listesi üretilemedi."
-
   info "Client public key server private key ile imzalanıyor..."
-  gpg --homedir "$ROOT_GPG_HOME" --batch --yes --pinentry-mode loopback \
-    --passphrase "$SERVER_GPG_PASS" --local-user "$SERVER_KEY_ID" \
-    --quick-sign-key "$CLIENT_KEY_FPR"
+  gpg_sign_key "$ROOT_GPG_HOME" "$SERVER_KEY_ID" "$CLIENT_KEY_FPR" "$SERVER_GPG_PASS"
 
   info "Client public key ownertrust seviyesi ayarlanıyor (2 = I do NOT trust)..."
-  printf '%s:2:\n' "$CLIENT_KEY_FPR" |
-    gpg --homedir "$ROOT_GPG_HOME" --import-ownertrust >/dev/null
+  gpg_set_ownertrust "$ROOT_GPG_HOME" "$CLIENT_KEY_FPR" 2
 }
 
 confirm_access_config_overwrite() {
-  local overwrite_access
-
   if [[ ! -f /etc/fwknop/access.conf ]]; then
     return 0
   fi
 
   warn "/etc/fwknop/access.conf zaten var."
-  read -rp "Overwrite edilsin mi? [y/N]: " overwrite_access
-  overwrite_access="${overwrite_access:-N}"
-  [[ "$overwrite_access" =~ ^[Yy]$ ]] || die "access.conf overwrite edilmedi."
+  ask_default_no "Overwrite edilsin mi?" || die "access.conf overwrite edilmedi."
 }
 
 load_access_secrets() {
@@ -211,7 +195,7 @@ load_access_secrets() {
 
 write_access_config() {
   info "/etc/fwknop/access.conf yazılıyor..."
-  cat >/etc/fwknop/access.conf <<EOF
+  write_config_file /etc/fwknop/access.conf 0600 /var/backups/shman/fwknop <<EOF
 SOURCE                      ANY
 OPEN_PORTS                  tcp/$SSH_PORT
 REQUIRE_SOURCE_ADDRESS      Y
@@ -234,12 +218,16 @@ EOF
 
 update_fwknopd_config() {
   info "/etc/fwknop/fwknopd.conf append/upsert modunda güncelleniyor (overwrite yok)..."
-  touch "$FWKNOPD_CONF"
-  upsert_conf_line "$FWKNOPD_CONF" "PCAP_INTF" "PCAP_INTF                   $PCAP_INTF;"
-  upsert_conf_line "$FWKNOPD_CONF" "PCAP_FILTER" "PCAP_FILTER                 udp port $SPA_PORT;"
-  upsert_conf_line "$FWKNOPD_CONF" "UDPSERV_PORT" "UDPSERV_PORT                $SPA_PORT;"
-  upsert_conf_line "$FWKNOPD_CONF" "ENABLE_SPA_PACKET_AGING" "ENABLE_SPA_PACKET_AGING      Y;"
-  upsert_conf_line "$FWKNOPD_CONF" "MAX_SPA_PACKET_AGE" "MAX_SPA_PACKET_AGE           60;"
+  FWKNOPD_CONF_STAGE="$(mktemp)"
+  [[ ! -f "$FWKNOPD_CONF" ]] || cp -p -- "$FWKNOPD_CONF" "$FWKNOPD_CONF_STAGE"
+  upsert_conf_line "$FWKNOPD_CONF_STAGE" "PCAP_INTF" "PCAP_INTF                   $PCAP_INTF;"
+  upsert_conf_line "$FWKNOPD_CONF_STAGE" "PCAP_FILTER" "PCAP_FILTER                 udp port $SPA_PORT;"
+  upsert_conf_line "$FWKNOPD_CONF_STAGE" "UDPSERV_PORT" "UDPSERV_PORT                $SPA_PORT;"
+  upsert_conf_line "$FWKNOPD_CONF_STAGE" "ENABLE_SPA_PACKET_AGING" "ENABLE_SPA_PACKET_AGING      Y;"
+  upsert_conf_line "$FWKNOPD_CONF_STAGE" "MAX_SPA_PACKET_AGE" "MAX_SPA_PACKET_AGE           60;"
+  install_config_file \
+    "$FWKNOPD_CONF_STAGE" "$FWKNOPD_CONF" 0644 root root \
+    /var/backups/shman/fwknop
 }
 
 restart_fwknop_server() {
@@ -252,12 +240,19 @@ require_firewall_dependencies() {
   info "iptables ortamı kontrol ediliyor..."
   require_command_or_install iptables "sudo ./server/install.sh --fwknop"
   require_command_or_install netfilter-persistent "sudo ./server/install.sh --fwknop"
-  require_commands iptables-save
+  require_commands iptables-save iptables-restore
+  if ipv6_firewall_available; then
+    require_commands ip6tables-save ip6tables-restore
+  fi
 }
 
 validate_dependencies() {
   require_command_or_install fwknopd "sudo ./server/install.sh --fwknop"
-  require_commands gpg systemctl awk grep tr mkdir chmod touch ip6tables-save
+  require_commands gpg systemctl awk cut grep tr paste mkdir rmdir chmod mktemp cp install rm mv
+}
+
+ipv6_firewall_available() {
+  [[ -e /proc/sys/net/ipv6/conf/all/disable_ipv6 ]]
 }
 
 verify_firewall_baseline() {
@@ -312,7 +307,6 @@ collect_ssh_rules() {
 }
 
 remove_ssh_rules() {
-  local confirm
   local rule_spec
   local -a rule_parts=()
 
@@ -329,9 +323,8 @@ remove_ssh_rules() {
   done
   echo
 
-  read -rp "Bu SSH kural(lar)ını kaldırmak istiyor musun? [y/N]: " confirm
-  confirm="${confirm:-N}"
-  [[ "$confirm" =~ ^[Yy]$ ]] || die "Kullanıcı iptal etti. SSH kuralları kaldırılmadı."
+  ask_default_no "Bu SSH kural(lar)ını kaldırmak istiyor musun?" ||
+    die "Kullanıcı iptal etti. SSH kuralları kaldırılmadı."
 
   for rule_spec in "${SSH_RULE_SPECS[@]}"; do
     read -r -a rule_parts <<<"$rule_spec"
@@ -339,17 +332,27 @@ remove_ssh_rules() {
   done
 }
 
-persist_firewall_rules() {
+persist_firewall_rules() (
+  local stage_dir v6_stage=""
+
   info "Güncel INPUT kuralları:"
   iptables -L INPUT -n -v --line-numbers
 
   info "Mevcut iptables kuralları kalıcılaştırılıyor..."
   mkdir -p /etc/iptables
-  iptables-save >/etc/iptables/rules.v4
-  ip6tables-save >/etc/iptables/rules.v6 2>/dev/null || true
+  stage_dir="$(mktemp -d /etc/iptables/.shman-rules.XXXXXX)"
+  trap 'rm -f -- "$stage_dir/rules.v4" "$stage_dir/rules.v6"; rmdir -- "$stage_dir"' EXIT
+  netfilter_stage_rules iptables "$stage_dir/rules.v4" 10
+  if ipv6_firewall_available; then
+    v6_stage="$stage_dir/rules.v6"
+    netfilter_stage_rules ip6tables "$v6_stage" 10
+  fi
+  netfilter_install_rules "$stage_dir/rules.v4" "$v6_stage"
+  systemctl enable netfilter-persistent
+)
 
-  systemctl enable --now netfilter-persistent
-  netfilter-persistent save
+cleanup() {
+  [[ -z "$FWKNOPD_CONF_STAGE" ]] || rm -f -- "$FWKNOPD_CONF_STAGE"
 }
 
 print_completion_summary() {
@@ -406,4 +409,5 @@ main() {
   print_completion_summary
 }
 
+trap cleanup EXIT
 main "$@"

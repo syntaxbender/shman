@@ -4,26 +4,17 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/config.sh
+source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/gpg.sh
+source "$REPO_ROOT/lib/gpg.sh"
+# shellcheck source=../../lib/user.sh
+source "$REPO_ROOT/lib/user.sh"
 
 profile_exists_in_fwknoprc() {
   local profile="$1"
   [[ -f "$HOME/.fwknoprc" ]] || return 1
   grep -Fxq "[$profile]" "$HOME/.fwknoprc"
-}
-
-remove_profile_from_fwknoprc() {
-  local profile="$1"
-  local fwknoprc="$HOME/.fwknoprc"
-  local tmp_file
-  [[ -f "$fwknoprc" ]] || return 0
-
-  tmp_file="$(mktemp)"
-  awk -v section="[$profile]" '
-    $0 == section {skip=1; next}
-    /^\[/ {skip=0}
-    !skip {print}
-  ' "$fwknoprc" > "$tmp_file"
-  mv "$tmp_file" "$fwknoprc"
 }
 
 PROFILE=""
@@ -39,11 +30,8 @@ CLIENT_GPG_EMAIL=""
 SERVER_PUB_BASENAME=""
 HMAC_BASENAME=""
 CLIENT_PUB_BASENAME=""
-PROFILE_EXISTS=""
 EXISTING_CLIENT_KEY_FPR=""
-CLIENT_KEY_EXISTS=""
 LOCAL_TMP=""
-CLIENT_KEY_SPEC_FILE=""
 REMOTE_HOME=""
 SERVER_PUB_REMOTE=""
 HMAC_REMOTE=""
@@ -64,18 +52,23 @@ collect_inputs() {
 
   read -rp "Server SSH user [ubuntu]: " SERVER_USER
   SERVER_USER="${SERVER_USER:-ubuntu}"
+  user_is_valid_name "$SERVER_USER" || die "Geçersiz kullanıcı adı: $SERVER_USER"
 
   read -rp "Server SSH port for scp [22]: " SERVER_SSH_PORT
   SERVER_SSH_PORT="${SERVER_SSH_PORT:-22}"
+  is_valid_port "$SERVER_SSH_PORT" || die "Geçersiz SSH portu: $SERVER_SSH_PORT"
+  SERVER_SSH_PORT="$((10#$SERVER_SSH_PORT))"
 
   read -rp "SSH private key path (boşsa default ssh config): " SSH_KEY_FILE
 
   read -rp "SPA UDP port for this server: " SPA_PORT
-  [[ "$SPA_PORT" =~ ^[0-9]+$ ]] || die "SPA port numerik olmalı."
+  is_valid_port "$SPA_PORT" || die "Geçersiz SPA portu: $SPA_PORT"
+  SPA_PORT="$((10#$SPA_PORT))"
 
   read -rp "SSH access port to open via fwknop [22]: " SSH_ACCESS_PORT
   SSH_ACCESS_PORT="${SSH_ACCESS_PORT:-22}"
-  [[ "$SSH_ACCESS_PORT" =~ ^[0-9]+$ ]] || die "SSH access port numerik olmalı."
+  is_valid_port "$SSH_ACCESS_PORT" || die "Geçersiz SSH access portu: $SSH_ACCESS_PORT"
+  SSH_ACCESS_PORT="$((10#$SSH_ACCESS_PORT))"
 
   read -rsp "Client GPG passphrase for this profile (boş olabilir): " CLIENT_GPG_PASS
   echo
@@ -89,40 +82,22 @@ derive_profile_values() {
   CLIENT_PUB_BASENAME="fwknop-${PROFILE}-client-pub.asc"
 }
 
-detect_existing_profile() {
-  EXISTING_CLIENT_KEY_FPR="$(
-    gpg --with-colons --list-secret-keys "$CLIENT_GPG_EMAIL" 2>/dev/null |
-      awk -F: '/^fpr:/ {print $10; exit}' || true
-  )"
+confirm_profile_replacement() {
+  local profile_exists=0
 
-  profile_exists_in_fwknoprc "$PROFILE" && PROFILE_EXISTS="yes"
-  [[ -n "$EXISTING_CLIENT_KEY_FPR" ]] && CLIENT_KEY_EXISTS="yes"
-}
-
-remove_existing_profile() {
-  local overwrite_exchange
-
-  if [[ -z "$PROFILE_EXISTS" && -z "$CLIENT_KEY_EXISTS" ]]; then
+  EXISTING_CLIENT_KEY_FPR="$(gpg_secret_key_fingerprint "" "$CLIENT_GPG_EMAIL" || true)"
+  if profile_exists_in_fwknoprc "$PROFILE"; then profile_exists=1; fi
+  if (( !profile_exists )) && [[ -z "$EXISTING_CLIENT_KEY_FPR" ]]; then
     return 0
   fi
 
   warn "Bu profile ait mevcut kayıtlar bulundu."
-  [[ -n "$PROFILE_EXISTS" ]] && echo "  - ~/.fwknoprc içinde profile bloğu: [$PROFILE]"
-  [[ -n "$CLIENT_KEY_EXISTS" ]] && echo "  - Client secret key: $CLIENT_GPG_EMAIL"
+  (( profile_exists )) && echo "  - ~/.fwknoprc içinde profile bloğu: [$PROFILE]"
+  [[ -n "$EXISTING_CLIENT_KEY_FPR" ]] && echo "  - Client secret key: $CLIENT_GPG_EMAIL"
   echo
 
-  read -rp "Overwrite edilsin mi? [y/N]: " overwrite_exchange
-  overwrite_exchange="${overwrite_exchange:-N}"
-  [[ "$overwrite_exchange" =~ ^[Yy]$ ]] || die "Kullanıcı iptal etti. Overwrite yapılmadı."
-
-  [[ -n "$PROFILE_EXISTS" ]] && remove_profile_from_fwknoprc "$PROFILE"
-  if [[ -n "$CLIENT_KEY_EXISTS" ]]; then
-    gpg --batch --yes --delete-secret-and-public-key "$EXISTING_CLIENT_KEY_FPR"
-  fi
-}
-
-create_workspace() {
-  LOCAL_TMP="$(mktemp -d)"
+  ask_default_no "Overwrite edilsin mi?" ||
+    die "Kullanıcı iptal etti. Overwrite yapılmadı."
 }
 
 validate_dependencies() {
@@ -130,7 +105,7 @@ validate_dependencies() {
   require_command_or_install gpg "sudo ./client/install.sh --fwknop"
   require_command_or_install ssh "sudo ./client/install.sh --fwknop"
   require_command_or_install scp "sudo ./client/install.sh --fwknop"
-  require_commands awk grep mktemp chmod mv rm mkdir tr
+  require_commands awk grep mktemp chmod mv rm mkdir tr install cp
 }
 
 configure_ssh_options() {
@@ -172,38 +147,15 @@ download_server_material() {
 }
 
 create_client_gpg_key() {
+  if [[ -n "$EXISTING_CLIENT_KEY_FPR" ]]; then
+    gpg_delete_key "" "$EXISTING_CLIENT_KEY_FPR"
+  fi
   info "Client GPG key oluşturuluyor (RSA/RSA 2048, 1y)."
-  CLIENT_KEY_SPEC_FILE="$(mktemp)"
-  cat >"$CLIENT_KEY_SPEC_FILE" <<EOF
-Key-Type: RSA
-Key-Length: 2048
-Subkey-Type: RSA
-Subkey-Length: 2048
-Name-Real: $CLIENT_GPG_NAME
-Name-Email: $CLIENT_GPG_EMAIL
-Expire-Date: 1y
-EOF
+  gpg_generate_rsa_key "" "$CLIENT_GPG_NAME" "$CLIENT_GPG_EMAIL" "$CLIENT_GPG_PASS"
 
-  if [[ -z "$CLIENT_GPG_PASS" ]]; then
-    echo "%no-protection" >>"$CLIENT_KEY_SPEC_FILE"
-  fi
-  echo "%commit" >>"$CLIENT_KEY_SPEC_FILE"
+  CLIENT_KEY_ID="$(gpg_secret_key_id "" "$CLIENT_GPG_EMAIL")" || die "Client GPG key ID bulunamadı."
 
-  if [[ -n "$CLIENT_GPG_PASS" ]]; then
-    gpg --batch --pinentry-mode loopback --passphrase "$CLIENT_GPG_PASS" \
-      --generate-key "$CLIENT_KEY_SPEC_FILE"
-  else
-    gpg --batch --pinentry-mode loopback \
-      --generate-key "$CLIENT_KEY_SPEC_FILE"
-  fi
-  rm -f -- "$CLIENT_KEY_SPEC_FILE"
-  CLIENT_KEY_SPEC_FILE=""
-
-  CLIENT_KEY_ID="$(gpg --list-secret-keys --with-colons "$CLIENT_GPG_EMAIL" | awk -F: '/^sec:/ {print $5; exit}')"
-  [[ -n "$CLIENT_KEY_ID" ]] || die "Client GPG key ID bulunamadı."
-
-  CLIENT_KEY_FPR="$(gpg --with-colons --list-secret-keys "$CLIENT_GPG_EMAIL" | awk -F: '/^fpr:/ {print $10; exit}')"
-  [[ -n "$CLIENT_KEY_FPR" ]] || die "Client GPG key fingerprint bulunamadı."
+  CLIENT_KEY_FPR="$(gpg_secret_key_fingerprint "" "$CLIENT_GPG_EMAIL")" || die "Client GPG key fingerprint bulunamadı."
 }
 
 export_client_public_key() {
@@ -215,18 +167,15 @@ import_and_sign_server_key() {
   info "Server public key import ediliyor..."
   gpg --import "$LOCAL_TMP/server-pub.asc"
 
-  SERVER_KEY_ID="$(gpg --show-keys --with-colons "$LOCAL_TMP/server-pub.asc" | awk -F: '/^pub:/ {print $5; exit}')"
-  [[ -n "$SERVER_KEY_ID" ]] || die "Server public key ID bulunamadı."
+  SERVER_KEY_ID="$(gpg_public_key_id_from_file "" "$LOCAL_TMP/server-pub.asc")" || die "Server public key ID bulunamadı."
 
-  SERVER_KEY_FPR="$(gpg --with-colons --list-keys "$SERVER_KEY_ID" | awk -F: '/^fpr:/ {print $10; exit}')"
-  [[ -n "$SERVER_KEY_FPR" ]] || die "Server public key fingerprint bulunamadı."
+  SERVER_KEY_FPR="$(gpg_public_key_fingerprint "" "$SERVER_KEY_ID")" || die "Server public key fingerprint bulunamadı."
 
   info "Server public key client private key ile imzalanıyor..."
-  gpg --batch --yes --pinentry-mode loopback --passphrase "$CLIENT_GPG_PASS" \
-    --local-user "$CLIENT_KEY_FPR" --quick-sign-key "$SERVER_KEY_FPR"
+  gpg_sign_key "" "$CLIENT_KEY_FPR" "$SERVER_KEY_FPR" "$CLIENT_GPG_PASS"
 
   info "Server public key ownertrust seviyesi ayarlanıyor (2 = I do NOT trust)..."
-  printf '%s:2:\n' "$SERVER_KEY_FPR" | gpg --import-ownertrust >/dev/null
+  gpg_set_ownertrust "" "$SERVER_KEY_FPR" 2
 }
 
 upload_client_public_key() {
@@ -237,6 +186,7 @@ upload_client_public_key() {
 write_fwknop_profile() {
   local hmac_key
   local client_gpg_pw_cfg=""
+  local candidate="$LOCAL_TMP/fwknoprc"
 
   hmac_key="$(tr -d '\r\n' <"$LOCAL_TMP/hmac.key")"
   [[ -n "$hmac_key" ]] || die "HMAC key okunamadı."
@@ -245,8 +195,15 @@ write_fwknop_profile() {
     client_gpg_pw_cfg="GPG_SIGNING_PW              $CLIENT_GPG_PASS"
   fi
 
-  info "~/.fwknoprc içine yeni profile append ediliyor..."
-  cat >>"$HOME/.fwknoprc" <<EOF
+  info "~/.fwknoprc içine yeni profile ekleniyor..."
+  if [[ -f "$HOME/.fwknoprc" ]]; then
+    awk -v section="[$PROFILE]" '
+      $0 == section { skip=1; next }
+      /^\[/ { skip=0 }
+      !skip { print }
+    ' "$HOME/.fwknoprc" >"$candidate"
+  fi
+  cat >>"$candidate" <<EOF
 
 [$PROFILE]
 ACCESS                      tcp/$SSH_ACCESS_PORT
@@ -264,8 +221,9 @@ USE_HMAC                    Y
 HMAC_KEY_BASE64             $hmac_key
 HMAC_DIGEST_TYPE            sha512
 EOF
-
-  chmod 600 "$HOME/.fwknoprc"
+  install_config_file \
+    "$candidate" "$HOME/.fwknoprc" 0600 - - \
+    "$HOME/.local/state/shman/backups/fwknop"
 }
 
 print_completion_summary() {
@@ -306,9 +264,6 @@ EOF
 }
 
 cleanup() {
-  if [[ -n "$CLIENT_KEY_SPEC_FILE" ]]; then
-    rm -f -- "$CLIENT_KEY_SPEC_FILE"
-  fi
   if [[ -n "$LOCAL_TMP" ]]; then
     rm -rf -- "$LOCAL_TMP"
   fi
@@ -318,9 +273,8 @@ main() {
   validate_dependencies
   collect_inputs
   derive_profile_values
-  detect_existing_profile
-  remove_existing_profile
-  create_workspace
+  confirm_profile_replacement
+  LOCAL_TMP="$(mktemp -d)"
   configure_ssh_options
   discover_remote_paths
   print_derived_values

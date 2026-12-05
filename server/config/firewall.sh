@@ -4,6 +4,10 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/netfilter.sh
+source "$REPO_ROOT/lib/netfilter.sh"
+# shellcheck source=../../lib/packages.sh
+source "$REPO_ROOT/lib/packages.sh"
 
 # ==========================
 # Interactive iptables setup
@@ -108,24 +112,15 @@ detect_ssh_port() {
     detected_port="$(sshd -T 2>/dev/null | awk '$1 == "port" { print $2; exit }' || true)"
   fi
 
-  if [[ "$detected_port" =~ ^[0-9]{1,5}$ ]] && \
-    ((10#$detected_port >= 1 && 10#$detected_port <= 65535)); then
+  if is_valid_port "$detected_port"; then
     printf '%s\n' "$((10#$detected_port))"
   else
     printf '%s\n' 22
   fi
 }
 
-emit_ipv4_wan_rules() {
+emit_wan_service_rules() {
   local port
-
-  printf '%s\n' \
-    "-A INPUT -i $IPV4_WAN_INTERFACE -j $WAN_INPUT_CHAIN" \
-    "-A $WAN_INPUT_CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
-
-  if [[ "$PING_ENABLED" -eq 1 ]]; then
-    printf '%s\n' "-A $WAN_INPUT_CHAIN -p icmp -j ACCEPT"
-  fi
 
   for port in "${TCP_PORTS[@]}"; do
     printf '%s\n' "-A $WAN_INPUT_CHAIN -p tcp --dport $port -m conntrack --ctstate NEW -j ACCEPT"
@@ -138,9 +133,20 @@ emit_ipv4_wan_rules() {
   printf '%s\n' "-A $WAN_INPUT_CHAIN -j DROP"
 }
 
+emit_ipv4_wan_rules() {
+  printf '%s\n' \
+    "-A INPUT -i $IPV4_WAN_INTERFACE -j $WAN_INPUT_CHAIN" \
+    "-A $WAN_INPUT_CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+
+  if [[ "$PING_ENABLED" -eq 1 ]]; then
+    printf '%s\n' "-A $WAN_INPUT_CHAIN -p icmp -j ACCEPT"
+  fi
+
+  emit_wan_service_rules
+}
+
 emit_ipv6_wan_rules() {
   local icmpv6_type
-  local port
 
   printf '%s\n' "-A INPUT -i $IPV6_WAN_INTERFACE -j $WAN_INPUT_CHAIN"
 
@@ -161,14 +167,7 @@ emit_ipv6_wan_rules() {
     printf '%s\n' "-A $WAN_INPUT_CHAIN -p ipv6-icmp --icmpv6-type 128 -j ACCEPT"
   fi
 
-  for port in "${TCP_PORTS[@]}"; do
-    printf '%s\n' "-A $WAN_INPUT_CHAIN -p tcp --dport $port -m conntrack --ctstate NEW -j ACCEPT"
-  done
-
-  for port in "${UDP_PORTS[@]}"; do
-    printf '%s\n' "-A $WAN_INPUT_CHAIN -p udp --dport $port -m conntrack --ctstate NEW -j ACCEPT"
-  done
-  printf '%s\n' "-A $WAN_INPUT_CHAIN -j DROP"
+  emit_wan_service_rules
 }
 
 build_filter_ruleset() {
@@ -178,6 +177,8 @@ build_filter_ruleset() {
   local current_rules
   local line
   local wan_rules_emitted=0
+  local emit_wan_rules=emit_ipv4_wan_rules
+  [[ "$family" != ipv6 ]] || emit_wan_rules=emit_ipv6_wan_rules
 
   current_rules="$(mktemp /tmp/iptables-setup-current.XXXXXX)"
   TEMP_FILES+=("$current_rules")
@@ -189,8 +190,10 @@ build_filter_ruleset() {
       continue
     elif [[ "$line" == :FORWARD\ * && "$RESET_FORWARD" -eq 1 ]]; then
       printf '%s\n' ':FORWARD DROP [0:0]' >>"$destination"
+      continue
     elif [[ "$line" == :OUTPUT\ * && "$RESET_OUTPUT" -eq 1 ]]; then
       printf '%s\n' ':OUTPUT ACCEPT [0:0]' >>"$destination"
+      continue
     elif [[ "$line" == "-A $WAN_INPUT_CHAIN "* ]]; then
       continue
     elif [[ "$line" == -A\ * && \
@@ -200,28 +203,14 @@ build_filter_ruleset() {
       continue
     elif [[ "$line" == -A\ OUTPUT\ * && "$RESET_OUTPUT" -eq 1 ]]; then
       continue
-    elif [[ "$line" == -A\ * && "$wan_rules_emitted" -eq 0 ]]; then
-      printf ':%s - [0:0]\n' "$WAN_INPUT_CHAIN" >>"$destination"
-      if [[ "$family" == ipv4 ]]; then
-        emit_ipv4_wan_rules >>"$destination"
-      else
-        emit_ipv6_wan_rules >>"$destination"
-      fi
-      wan_rules_emitted=1
-      printf '%s\n' "$line" >>"$destination"
-    elif [[ "$line" == COMMIT ]]; then
-      if [[ "$wan_rules_emitted" -eq 0 ]]; then
-        printf ':%s - [0:0]\n' "$WAN_INPUT_CHAIN" >>"$destination"
-        if [[ "$family" == ipv4 ]]; then
-          emit_ipv4_wan_rules >>"$destination"
-        else
-          emit_ipv6_wan_rules >>"$destination"
-        fi
-      fi
-      printf '%s\n' COMMIT >>"$destination"
-    else
-      printf '%s\n' "$line" >>"$destination"
     fi
+
+    if [[ "$wan_rules_emitted" -eq 0 && ( "$line" == -A\ * || "$line" == COMMIT ) ]]; then
+      printf ':%s - [0:0]\n' "$WAN_INPUT_CHAIN" >>"$destination"
+      "$emit_wan_rules" >>"$destination"
+      wan_rules_emitted=1
+    fi
+    printf '%s\n' "$line" >>"$destination"
   done <"$current_rules"
 }
 
@@ -312,7 +301,7 @@ check_external_ipv6_settings() {
 
   for file in "${candidates[@]}"; do
     [[ -f "$file" ]] || continue
-    [[ "$file" == /etc/sysctl.d/99-disable-ipv6.conf ]] && continue
+    [[ "$file" == "$IPV6_CONFIG" ]] && continue
 
     line_number=0
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -353,14 +342,14 @@ check_external_ipv6_settings() {
 write_ipv6_disable_config() {
   local temp_config
 
-  temp_config="$(mktemp /etc/sysctl.d/.99-disable-ipv6.conf.XXXXXX)"
+  temp_config="$(mktemp "${IPV6_CONFIG}.XXXXXX")"
   TEMP_FILES+=("$temp_config")
 
   printf '%s\n' \
     "net/ipv6/conf/$IPV6_WAN_INTERFACE/disable_ipv6 = 1" >"$temp_config"
 
   chmod 0644 "$temp_config"
-  mv -f "$temp_config" /etc/sysctl.d/99-disable-ipv6.conf
+  mv -fT -- "$temp_config" "$IPV6_CONFIG"
 }
 
 show_chain() {
@@ -371,18 +360,6 @@ show_chain() {
   echo
   echo "$family_label $chain kuralları:"
   "$command_name" --wait "$XTABLES_WAIT_SECONDS" -L "$chain" -n -v --line-numbers
-}
-
-persistence_packages_installed() {
-  local package
-  local package_status
-
-  command -v dpkg-query >/dev/null 2>&1 || return 1
-
-  for package in iptables-persistent netfilter-persistent; do
-    package_status="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" || return 1
-    [[ "$package_status" == "install ok installed" ]] || return 1
-  done
 }
 
 capture_transaction_state() {
@@ -398,34 +375,17 @@ capture_transaction_state() {
     ip6tables-save >"$ORIGINAL_V6_RULESET"
   fi
 
-  IPV6_ORIGINAL_PATHS=()
-  IPV6_ORIGINAL_VALUES=()
   path="/proc/sys/net/ipv6/conf/$IPV6_WAN_INTERFACE/disable_ipv6"
   if [[ -e "$path" ]]; then
-    IPV6_ORIGINAL_PATHS+=("$path")
-    IPV6_ORIGINAL_VALUES+=("$(< "$path")")
+    IPV6_ORIGINAL_VALUE="$(< "$path")"
   fi
 
-  if [[ -e /etc/sysctl.d/99-disable-ipv6.conf ]]; then
-    SYSCTL_CONFIG_EXISTED=1
-    SYSCTL_CONFIG_BACKUP="$(mktemp /tmp/iptables-setup-sysctl.XXXXXX)"
-    TEMP_FILES+=("$SYSCTL_CONFIG_BACKUP")
-    cp -p -- /etc/sysctl.d/99-disable-ipv6.conf "$SYSCTL_CONFIG_BACKUP"
-  fi
-
-  if [[ -e /etc/iptables/rules.v4 ]]; then
-    RULES_V4_EXISTED=1
-    RULES_V4_BACKUP="$(mktemp /tmp/iptables-setup-rules-v4.XXXXXX)"
-    TEMP_FILES+=("$RULES_V4_BACKUP")
-    cp -p -- /etc/iptables/rules.v4 "$RULES_V4_BACKUP"
-  fi
-
-  if [[ -e /etc/iptables/rules.v6 ]]; then
-    RULES_V6_EXISTED=1
-    RULES_V6_BACKUP="$(mktemp /tmp/iptables-setup-rules-v6.XXXXXX)"
-    TEMP_FILES+=("$RULES_V6_BACKUP")
-    cp -p -- /etc/iptables/rules.v6 "$RULES_V6_BACKUP"
-  fi
+  for path in "$IPV6_CONFIG" "$RULES_V4" "$RULES_V6"; do
+    [[ -e "$path" || -L "$path" ]] || continue
+    FILE_BACKUPS[$path]="$(mktemp /tmp/iptables-setup-backup.XXXXXX)"
+    TEMP_FILES+=("${FILE_BACKUPS[$path]}")
+    cp -pP -- "$path" "${FILE_BACKUPS[$path]}"
+  done
 
   if command -v ufw >/dev/null 2>&1; then
     UFW_PRESENT=1
@@ -452,61 +412,32 @@ stage_persistent_rules() {
 
   PERSIST_V4_STAGE="$(mktemp /etc/iptables/.rules.v4.new.XXXXXX)"
   TEMP_FILES+=("$PERSIST_V4_STAGE")
-  iptables-save >"$PERSIST_V4_STAGE"
-  chmod 0600 "$PERSIST_V4_STAGE"
-  iptables-restore --wait "$XTABLES_WAIT_SECONDS" --test <"$PERSIST_V4_STAGE"
+  netfilter_stage_rules iptables "$PERSIST_V4_STAGE" "$XTABLES_WAIT_SECONDS"
 
   if [[ -n "$V6_RULESET" ]]; then
     PERSIST_V6_STAGE="$(mktemp /etc/iptables/.rules.v6.new.XXXXXX)"
     TEMP_FILES+=("$PERSIST_V6_STAGE")
-    ip6tables-save >"$PERSIST_V6_STAGE"
-    chmod 0600 "$PERSIST_V6_STAGE"
-    ip6tables-restore --wait "$XTABLES_WAIT_SECONDS" --test <"$PERSIST_V6_STAGE"
+    netfilter_stage_rules ip6tables "$PERSIST_V6_STAGE" "$XTABLES_WAIT_SECONDS"
   fi
 }
 
-restore_managed_files() {
-  if [[ "$SYSCTL_CONFIG_TOUCHED" -eq 1 ]]; then
-    if [[ "$SYSCTL_CONFIG_EXISTED" -eq 1 ]]; then
-      cp -p -- "$SYSCTL_CONFIG_BACKUP" /etc/sysctl.d/99-disable-ipv6.conf
-    else
-      rm -f -- /etc/sysctl.d/99-disable-ipv6.conf
-    fi
-  fi
+restore_managed_file() {
+  local path="$1"
+  local backup="${FILE_BACKUPS[$path]:-}"
 
-  if [[ "$PERSISTENCE_FILES_TOUCHED" -eq 1 ]]; then
-    mkdir -p /etc/iptables
-
-    if [[ "$RULES_V4_EXISTED" -eq 1 ]]; then
-      cp -p -- "$RULES_V4_BACKUP" /etc/iptables/rules.v4
-    else
-      rm -f -- /etc/iptables/rules.v4
-    fi
-
-    if [[ "$RULES_V6_EXISTED" -eq 1 ]]; then
-      cp -p -- "$RULES_V6_BACKUP" /etc/iptables/rules.v6
-    else
-      rm -f -- /etc/iptables/rules.v6
-    fi
+  if [[ -n "$backup" ]]; then
+    mkdir -p -- "${path%/*}" && cp -pP --remove-destination -- "$backup" "$path"
+  else
+    rm -f -- "$path"
   fi
 }
 
 restore_ipv6_runtime_state() {
-  local index
-  local path
-  local value
+  local path="/proc/sys/net/ipv6/conf/$IPV6_WAN_INTERFACE/disable_ipv6"
 
-  [[ "$IPV6_RUNTIME_TOUCHED" -eq 1 ]] || return 0
-
-  for index in "${!IPV6_ORIGINAL_PATHS[@]}"; do
-    path="${IPV6_ORIGINAL_PATHS[$index]}"
-    value="${IPV6_ORIGINAL_VALUES[$index]}"
-    [[ -e "$path" ]] || continue
-
-    if ! printf '%s\n' "$value" >"$path"; then
-      echo "Rollback sırasında IPv6 durumu geri yüklenemedi: $path" >&2
-    fi
-  done
+  [[ "$IPV6_RUNTIME_TOUCHED" -eq 1 && -n "$IPV6_ORIGINAL_VALUE" && -e "$path" ]] || return 0
+  printf '%s\n' "$IPV6_ORIGINAL_VALUE" >"$path" ||
+    warn "Rollback sırasında IPv6 durumu geri yüklenemedi: $path"
 }
 
 rollback_transaction() {
@@ -514,7 +445,13 @@ rollback_transaction() {
   echo "Hata/kesinti algılandı; önceki firewall durumu geri yükleniyor..." >&2
   set +e
 
-  restore_managed_files
+  if [[ "$SYSCTL_CONFIG_TOUCHED" -eq 1 ]]; then
+    restore_managed_file "$IPV6_CONFIG" || warn "Geri yüklenemedi: $IPV6_CONFIG"
+  fi
+  if [[ "$PERSISTENCE_FILES_TOUCHED" -eq 1 ]]; then
+    restore_managed_file "$RULES_V4" || warn "Geri yüklenemedi: $RULES_V4"
+    restore_managed_file "$RULES_V6" || warn "Geri yüklenemedi: $RULES_V6"
+  fi
   restore_ipv6_runtime_state
 
   if [[ "$NETFILTER_ENABLE_TOUCHED" -eq 1 ]]; then
@@ -547,8 +484,10 @@ TCP_PORTS=()
 UDP_PORTS=()
 IPV4_WAN_CANDIDATES=()
 IPV6_WAN_CANDIDATES=()
-IPV6_ORIGINAL_PATHS=()
-IPV6_ORIGINAL_VALUES=()
+declare -A FILE_BACKUPS=()
+IPV6_CONFIG=/etc/sysctl.d/99-disable-ipv6.conf
+RULES_V4=/etc/iptables/rules.v4
+RULES_V6=/etc/iptables/rules.v6
 XTABLES_WAIT_SECONDS=10
 WAN_INPUT_CHAIN="SHMAN_WAN_IN"
 IPV4_WAN_INTERFACE=""
@@ -563,18 +502,13 @@ SSH_PORT=""
 SSH_PORT_DEFAULT=22
 IPV6_BOOT_DISABLED=0
 IPV6_RUNTIME_TOUCHED=0
+IPV6_ORIGINAL_VALUE=""
 UFW_PRESENT=0
 UFW_WAS_ACTIVE=0
 UFW_STATUS_OUTPUT=""
 ORIGINAL_V4_RULESET=""
 ORIGINAL_V6_RULESET=""
-SYSCTL_CONFIG_EXISTED=0
 SYSCTL_CONFIG_TOUCHED=0
-SYSCTL_CONFIG_BACKUP=""
-RULES_V4_EXISTED=0
-RULES_V6_EXISTED=0
-RULES_V4_BACKUP=""
-RULES_V6_BACKUP=""
 PERSISTENCE_FILES_TOUCHED=0
 NETFILTER_WAS_ENABLED=0
 NETFILTER_ENABLE_TOUCHED=0
@@ -777,8 +711,7 @@ echo "=== FWKNOP ==="
 if ask_default_no "fwknop UDP portu eklensin mi?"; then
   while true; do
     read -rp "fwknop UDP port: " FWKNOP_PORT
-    if [[ "$FWKNOP_PORT" =~ ^[0-9]{1,5}$ ]] && \
-      (( 10#$FWKNOP_PORT >= 1 && 10#$FWKNOP_PORT <= 65535 )); then
+    if is_valid_port "$FWKNOP_PORT"; then
       FWKNOP_PORT="$((10#$FWKNOP_PORT))"
       break
     fi
@@ -828,7 +761,7 @@ fi
 if [[ "$PERSIST_RULES" -eq 1 ]]; then
   require_command systemctl
 
-  if ! persistence_packages_installed; then
+  if ! packages_are_installed iptables-persistent netfilter-persistent; then
     echo "Kalıcılık paketleri kurulu değil." >&2
     echo "Önce çalıştır: sudo ./server/install.sh --firewall" >&2
     exit 1
@@ -881,7 +814,7 @@ fi
 SYSCTL_CONFIG_TOUCHED=1
 if [[ "$IPV6_ENABLED" -eq 1 ]]; then
   set_ipv6_runtime_state 0
-  rm -f -- /etc/sysctl.d/99-disable-ipv6.conf
+  rm -f -- "$IPV6_CONFIG"
   echo "✓ IPv6 WAN arayüzünde etkin: $IPV6_WAN_INTERFACE"
 else
   set_ipv6_runtime_state 1
@@ -893,7 +826,7 @@ else
       echo "✓ IPv6 WAN arayüzünde kalıcı olarak kapatıldı: $IPV6_WAN_INTERFACE"
     fi
   else
-    rm -f -- /etc/sysctl.d/99-disable-ipv6.conf
+    rm -f -- "$IPV6_CONFIG"
     if [[ "$IPV6_BOOT_DISABLED" -eq 1 || ! -e /proc/sys/net/ipv6/conf/all/disable_ipv6 ]]; then
       echo "✓ IPv6 kernel/önyükleme seviyesinde sistem genelinde zaten kapalı; harici kalıcı ayar değiştirilmedi"
     else
@@ -907,20 +840,14 @@ if [[ "$PERSIST_RULES" -eq 1 ]]; then
   stage_persistent_rules
 
   PERSISTENCE_FILES_TOUCHED=1
-  mv -f -- "$PERSIST_V4_STAGE" /etc/iptables/rules.v4
-
-  if [[ -n "$V6_RULESET" ]]; then
-    mv -f -- "$PERSIST_V6_STAGE" /etc/iptables/rules.v6
-  else
-    rm -f -- /etc/iptables/rules.v6
-  fi
+  netfilter_install_rules "$PERSIST_V4_STAGE" "$PERSIST_V6_STAGE"
 
   NETFILTER_ENABLE_TOUCHED=1
   systemctl enable netfilter-persistent
   echo "✓ Kalıcı durum kaydedildi"
 else
   PERSISTENCE_FILES_TOUCHED=1
-  rm -f -- /etc/iptables/rules.v4 /etc/iptables/rules.v6
+  rm -f -- "$RULES_V4" "$RULES_V6"
   echo "✓ Eski kalıcı IPv4/IPv6 kural dosyaları silindi"
 fi
 }
