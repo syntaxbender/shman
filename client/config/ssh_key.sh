@@ -4,6 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/user.sh
+source "$REPO_ROOT/lib/user.sh"
 
 KEY_NAME=""
 KEY_DIR="/mnt/shman-ssh"
@@ -87,7 +89,7 @@ read_remote_user() {
     read -rp "Uzak sunucudaki kullanıcı [$KEY_NAME]: " answer
     REMOTE_USER="${answer:-$KEY_NAME}"
 
-    if [[ "$REMOTE_USER" =~ ^[a-z_][a-z0-9_-]*\$?$ ]]; then
+    if user_is_valid_name "$REMOTE_USER"; then
       return 0
     fi
 
@@ -98,23 +100,6 @@ read_remote_user() {
 read_remote_host() {
   while [[ -z "$REMOTE_HOST" ]]; do
     read -rp "Uzak sunucu IP adresi veya hostname: " REMOTE_HOST
-  done
-}
-
-read_ssh_port() {
-  local answer
-
-  while true; do
-    read -rp "Uzak SSH portu [22]: " answer
-    answer="${answer:-22}"
-
-    if [[ "$answer" =~ ^[0-9]{1,5}$ ]] &&
-      ((10#$answer >= 1 && 10#$answer <= 65535)); then
-      SSH_PORT="$((10#$answer))"
-      return 0
-    fi
-
-    echo "Geçerli bir port gir (1-65535)."
   done
 }
 
@@ -171,7 +156,7 @@ main() {
   prepare_ram_key_directory
   read_remote_user
   read_remote_host
-  read_ssh_port
+  read_port "Uzak SSH portu" 22 SSH_PORT
   generate_ssh_key
   copy_public_key
   print_completion_summary

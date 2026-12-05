@@ -37,33 +37,38 @@ require_command_or_install() {
     die "Gerekli komut bulunamadı: $command_name. Önce çalıştır: $install_hint"
 }
 
+is_valid_domain() {
+  local domain="$1"
+
+  [[ "$domain" =~ ^([a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,63}$ ]]
+}
+
+is_valid_port() {
+  local port="$1"
+
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] &&
+    ((10#$port >= 1 && 10#$port <= 65535))
+}
+
 ask_default_yes() {
-  local prompt="$1"
-  local answer
-
-  while true; do
-    read -rp "$prompt [Y/n]: " answer
-    answer="${answer,,}"
-
-    case "$answer" in
-      ""|y|yes|e|evet) return 0 ;;
-      n|no|h|hayir|hayır) return 1 ;;
-      *) echo "Lütfen y veya n gir." ;;
-    esac
-  done
+  ask_yes_no "$1 [Y/n]" yes
 }
 
 ask_default_no() {
+  ask_yes_no "$1 [y/N]" no
+}
+
+ask_yes_no() {
   local prompt="$1"
+  local default_answer="$2"
   local answer
 
   while true; do
-    read -rp "$prompt [y/N]: " answer
-    answer="${answer,,}"
-
-    case "$answer" in
+    read -rp "$prompt: " answer || die "Yanıt okunamadı."
+    answer="${answer:-$default_answer}"
+    case "${answer,,}" in
       y|yes|e|evet) return 0 ;;
-      ""|n|no|h|hayir|hayır) return 1 ;;
+      n|no|h|hayir|hayır) return 1 ;;
       *) echo "Lütfen y veya n gir." ;;
     esac
   done
@@ -77,11 +82,10 @@ read_port() {
   local -n result="$result_name"
 
   while true; do
-    read -rp "$prompt [$default_port]: " answer
+    read -rp "$prompt [$default_port]: " answer || die "Port okunamadı."
     answer="${answer:-$default_port}"
 
-    if [[ "$answer" =~ ^[0-9]{1,5}$ ]] &&
-      ((10#$answer >= 1 && 10#$answer <= 65535)); then
+    if is_valid_port "$answer"; then
       result="$((10#$answer))"
       return 0
     fi
