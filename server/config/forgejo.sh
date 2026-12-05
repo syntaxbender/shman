@@ -6,6 +6,10 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../../lib/config.sh
 source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/systemd.sh
+source "$REPO_ROOT/lib/systemd.sh"
+# shellcheck source=../../lib/user.sh
+source "$REPO_ROOT/lib/user.sh"
 
 FORGEJO_DOMAIN=""
 FORGEJO_LOOPBACK_PORT=6010
@@ -43,11 +47,9 @@ collect_inputs() {
 }
 
 validate_inputs() {
-  [[ "$FORGEJO_DOMAIN" =~ ^([a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,63}$ ]] ||
+  is_valid_domain "$FORGEJO_DOMAIN" ||
     die "Geçersiz domain: $FORGEJO_DOMAIN"
-  [[ "$FORGEJO_LOOPBACK_PORT" =~ ^[0-9]{1,5}$ ]] &&
-    ((10#$FORGEJO_LOOPBACK_PORT >= 1 && 10#$FORGEJO_LOOPBACK_PORT <= 65535)) ||
-    die "Geçersiz port: $FORGEJO_LOOPBACK_PORT"
+  is_valid_port "$FORGEJO_LOOPBACK_PORT" || die "Geçersiz port: $FORGEJO_LOOPBACK_PORT"
   FORGEJO_LOOPBACK_PORT="$((10#$FORGEJO_LOOPBACK_PORT))"
 }
 
@@ -59,8 +61,8 @@ validate_dependencies() {
     id wget openssl systemd-analyze systemctl install chown chmod mktemp rm \
     tr awk mkdir cp date basename
 
-  id git >/dev/null 2>&1 ||
-    die "git sistem kullanıcısı bulunamadı. Önce çalıştır: sudo ./server/install.sh --forgejo"
+  user_require git
+  user_is_system_account git || die "git kullanıcısı sistem kullanıcısı değil."
   [[ -d /var/lib/forgejo && -d /etc/forgejo ]] ||
     die "Forgejo dizinleri bulunamadı. Önce çalıştır: sudo ./server/install.sh --forgejo"
 }
@@ -94,31 +96,23 @@ render_app_config() {
   FORGEJO_ROOT_URL="$forgejo_root_url" \
   FORGEJO_SECRET_KEY="$forgejo_secret_key" \
     envsubst '${FORGEJO_DOMAIN} ${FORGEJO_LOOPBACK_PORT} ${FORGEJO_ROOT_URL} ${FORGEJO_SECRET_KEY}' \
-    <"$REPO_ROOT/templates/forgejo/app.ini.template" >"$APP_INI_STAGE"
+      <"$REPO_ROOT/templates/forgejo/app.ini.template" >"$APP_INI_STAGE"
 }
 
 install_app_config() {
-  if [[ -f /etc/forgejo/app.ini ]]; then
-    echo "Önceki app.ini yedeklendi: $(backup_file /etc/forgejo/app.ini /var/backups/shman/forgejo)"
-  fi
-
-  install -m 0660 -o root -g git "$APP_INI_STAGE" /etc/forgejo/app.ini
+  install_config_file \
+    "$APP_INI_STAGE" /etc/forgejo/app.ini 0640 root git /var/backups/shman/forgejo
 }
 
 prepare_service_unit() {
   SERVICE_STAGE="$(mktemp /tmp/forgejo-service.XXXXXX.service)"
   wget -q -O "$SERVICE_STAGE" \
     https://codeberg.org/forgejo/forgejo/raw/branch/forgejo/contrib/systemd/forgejo.service
-  systemd-analyze verify "$SERVICE_STAGE"
 }
 
 install_service_unit() {
-  if [[ -f /etc/systemd/system/forgejo.service ]]; then
-    echo "Önceki service unit yedeklendi: $(backup_file /etc/systemd/system/forgejo.service /var/backups/shman/forgejo)"
-  fi
-
-  install -m 0644 "$SERVICE_STAGE" /etc/systemd/system/forgejo.service
-  systemctl daemon-reload
+  systemd_install_unit \
+    "$SERVICE_STAGE" forgejo.service /var/backups/shman/forgejo
   systemctl enable --now forgejo.service
 }
 
@@ -134,7 +128,6 @@ configure_nginx_site() {
 }
 
 finalize_permissions() {
-  chmod 0640 /etc/forgejo/app.ini
   chmod 0750 /etc/forgejo
 }
 

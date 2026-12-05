@@ -6,6 +6,8 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../../lib/config.sh
 source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/user.sh
+source "$REPO_ROOT/lib/user.sh"
 
 DEFAULT_TARGET_USER="ubuntu"
 TARGET_USERS=()
@@ -40,7 +42,7 @@ require_dependencies() {
   require_command_or_install sshd "sudo ./server/install.sh --ssh"
   local commands=(
     getent id ssh-keygen systemctl install mktemp cp rm chmod chown
-    awk ss grep sed
+    awk cut ss grep sed
   )
 
   require_commands "${commands[@]}"
@@ -62,7 +64,7 @@ select_target_users() {
     target_user="${target_user%"${target_user##*[![:space:]]}"}"
 
     [[ -n "$target_user" ]] || die "Kullanıcı listesinde boş bir kayıt var."
-    [[ "$target_user" =~ ^[a-z_][a-z0-9_-]*\$?$ ]] ||
+    user_is_valid_name "$target_user" ||
       die "Geçersiz kullanıcı adı: $target_user"
     [[ "$target_user" != "root" ]] ||
       die "Root SSH erişimi bu script tarafından kapatılır; root seçilemez."
@@ -79,38 +81,29 @@ select_target_users() {
 
 validate_target_users() {
   local target_user
-  local user_entry
   local user_home
   local user_shell
 
   for target_user in "${TARGET_USERS[@]}"; do
-    user_entry="$(getent passwd "$target_user")" ||
-      die "$target_user kullanıcısı bulunamadı."
-
-    user_home="$(awk -F: '{ print $6 }' <<<"$user_entry")"
-    user_shell="$(awk -F: '{ print $7 }' <<<"$user_entry")"
+    user_home="$(user_get_home "$target_user")"
+    user_shell="$(user_get_shell "$target_user")"
 
     [[ -d "$user_home" ]] ||
       die "$target_user kullanıcısının home dizini bulunamadı: $user_home"
 
-    case "$user_shell" in
-      */nologin|*/false)
-        die "$target_user SSH oturumu açabilen bir kullanıcı değil: $user_shell"
-        ;;
-    esac
+    user_is_login_shell "$user_shell" ||
+      die "$target_user SSH oturumu açabilen bir kullanıcı değil: $user_shell"
   done
 }
 
 confirm_authorized_keys() {
   local target_user
-  local user_entry
   local user_home
   local authorized_keys
   local key_summary
 
   for target_user in "${TARGET_USERS[@]}"; do
-    user_entry="$(getent passwd "$target_user")"
-    user_home="$(awk -F: '{ print $6 }' <<<"$user_entry")"
+    user_home="$(user_get_home "$target_user")"
     authorized_keys="$user_home/.ssh/authorized_keys"
 
     [[ -f "$authorized_keys" && -s "$authorized_keys" ]] ||
@@ -197,26 +190,24 @@ apply_hardening_options() {
 }
 
 install_managed_config() {
-  install_validated_config \
-    "$MANAGED_CONFIG_STAGE" "$MANAGED_CONFIG" 0644 \
+  install_config_file \
+    "$MANAGED_CONFIG_STAGE" "$MANAGED_CONFIG" 0644 root root /var/backups/shman/ssh \
     sshd -t -f "$SSHD_CONFIG" ||
-  die "Yeni SSH yapılandırması geçersiz; değişiklik uygulanmadı."
+  die "Yeni SSH yapılandırması uygulanamadı."
 }
 
 secure_authorized_keys() {
   local target_user
-  local user_entry
   local user_home
   local ssh_dir
   local authorized_keys
   local target_group
 
   for target_user in "${TARGET_USERS[@]}"; do
-    user_entry="$(getent passwd "$target_user")"
-    user_home="$(awk -F: '{ print $6 }' <<<"$user_entry")"
+    user_home="$(user_get_home "$target_user")"
     ssh_dir="$user_home/.ssh"
     authorized_keys="$ssh_dir/authorized_keys"
-    target_group="$(id -gn "$target_user")"
+    target_group="$(user_get_group "$target_user")"
 
     chown "$target_user:$target_group" "$ssh_dir" "$authorized_keys"
     chmod 0700 "$ssh_dir"

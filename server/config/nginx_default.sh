@@ -6,16 +6,15 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../../lib/config.sh
 source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/nginx.sh
+source "$REPO_ROOT/lib/nginx.sh"
 
 SERVER_IP=""
 TARGET_CONFIG="/etc/nginx/sites-available/default"
 ENABLED_CONFIG="/etc/nginx/sites-enabled/default"
-CONFIG_BACKUP=""
 TEMP_CONFIG=""
 TEMP_IMAGE=""
 TEMP_INDEX=""
-CONFIG_EXISTED=0
-ENABLED_EXISTED=0
 
 detect_server_ip() {
   SERVER_IP="$(curl -fsSL checkip.amazonaws.com)"
@@ -31,15 +30,8 @@ prepare_web_assets() {
   wget -q -O "$TEMP_INDEX" \
     https://raw.githubusercontent.com/syntaxbender/linux-infrastructure/refs/heads/main/data/nginx/var_html/index.html
 
-  if [[ -f /var/www/html/nothing.jpg ]]; then
-    backup_file /var/www/html/nothing.jpg /var/backups/shman/nginx-html >/dev/null
-  fi
-  if [[ -f /var/www/html/index.html ]]; then
-    backup_file /var/www/html/index.html /var/backups/shman/nginx-html >/dev/null
-  fi
-
-  install -m 0644 "$TEMP_IMAGE" /var/www/html/nothing.jpg
-  install -m 0644 "$TEMP_INDEX" /var/www/html/index.html
+  install_config_file "$TEMP_IMAGE" /var/www/html/nothing.jpg 0644 root root /var/backups/shman/nginx-html
+  install_config_file "$TEMP_INDEX" /var/www/html/index.html 0644 root root /var/backups/shman/nginx-html
 }
 
 prepare_fallback_certificate() {
@@ -55,17 +47,6 @@ prepare_fallback_certificate() {
     -out /etc/nginx/ssl/nginx.crt \
     -subj "/C=/ST=/L=/O=/OU=/CN=/emailAddress="
   chmod 0600 /etc/nginx/ssl/nginx.key
-}
-
-capture_existing_config() {
-  if [[ -f "$TARGET_CONFIG" ]]; then
-    CONFIG_EXISTED=1
-    CONFIG_BACKUP="$(backup_file "$TARGET_CONFIG" /etc/nginx/sites-available/deadsites)"
-  fi
-
-  if [[ -e "$ENABLED_CONFIG" || -L "$ENABLED_CONFIG" ]]; then
-    ENABLED_EXISTED=1
-  fi
 }
 
 render_default_config() {
@@ -103,29 +84,6 @@ server {
 EOF
 }
 
-restore_previous_config() {
-  if [[ "$CONFIG_EXISTED" -eq 1 ]]; then
-    restore_file_backup "$CONFIG_BACKUP" "$TARGET_CONFIG"
-  else
-    rm -f -- "$TARGET_CONFIG"
-  fi
-
-  [[ "$ENABLED_EXISTED" -eq 1 ]] || rm -f -- "$ENABLED_CONFIG"
-}
-
-install_default_config() {
-  install -m 0644 "$TEMP_CONFIG" "$TARGET_CONFIG"
-  ln -sfn "$TARGET_CONFIG" "$ENABLED_CONFIG"
-
-  if ! nginx -t; then
-    restore_previous_config
-    die "Nginx doğrulaması başarısız; önceki default config geri yüklendi."
-  fi
-
-  systemctl reload nginx || systemctl restart nginx
-  echo "Nginx default config uygulandı."
-}
-
 cleanup() {
   if [[ -n "$TEMP_CONFIG" ]]; then rm -f -- "$TEMP_CONFIG"; fi
   if [[ -n "$TEMP_IMAGE" ]]; then rm -f -- "$TEMP_IMAGE"; fi
@@ -138,13 +96,13 @@ main() {
   require_command_or_install curl "sudo ./server/install.sh --nginx"
   require_command_or_install wget "sudo ./server/install.sh --nginx"
   require_command_or_install openssl "sudo ./server/install.sh --nginx"
-  require_commands mktemp install chmod systemctl ln cp grep sed basename date mkdir
+  require_commands mktemp install chmod systemctl ln cp mv rm mkdir readlink
   detect_server_ip
   prepare_web_assets
   prepare_fallback_certificate
-  capture_existing_config
   render_default_config
-  install_default_config
+  nginx_install_site "$TEMP_CONFIG" "$TARGET_CONFIG" "$ENABLED_CONFIG"
+  echo "Nginx default config uygulandı."
 }
 
 trap cleanup EXIT

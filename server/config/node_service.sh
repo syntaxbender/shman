@@ -4,6 +4,12 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/config.sh
+source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/systemd.sh
+source "$REPO_ROOT/lib/systemd.sh"
+# shellcheck source=../../lib/user.sh
+source "$REPO_ROOT/lib/user.sh"
 
 SVC_NAME=""
 TARGET_USER=""
@@ -12,6 +18,7 @@ PORT=""
 DESCRIPTION=""
 ENV_FILE=0
 TEMP_UNIT=""
+TARGET_HOME=""
 
 parse_arguments() {
   while [[ $# -gt 0 ]]; do
@@ -54,14 +61,14 @@ validate_inputs() {
   [[ -n "$SVC_NAME" && -n "$TARGET_USER" && -n "$EXEC_NPM" && -n "$DESCRIPTION" ]] ||
     die "--user, --exec-npm, --description ve --svc-name zorunludur."
   [[ "$SVC_NAME" =~ ^[a-zA-Z0-9_.@-]+$ ]] || die "Geçersiz servis adı."
-  [[ "$TARGET_USER" =~ ^[a-z_][a-z0-9_-]*\$?$ ]] || die "Geçersiz kullanıcı adı."
-  id "$TARGET_USER" >/dev/null 2>&1 || die "Kullanıcı bulunamadı: $TARGET_USER"
+  user_is_valid_name "$TARGET_USER" || die "Geçersiz kullanıcı adı."
+  TARGET_HOME="$(user_get_home "$TARGET_USER")"
   [[ "$EXEC_NPM" != *$'\n'* && "$DESCRIPTION" != *$'\n'* ]] ||
     die "Exec veya açıklama yeni satır içeremez."
 
   if [[ -n "$PORT" ]]; then
-    [[ "$PORT" =~ ^[0-9]{1,5}$ ]] && ((10#$PORT >= 1 && 10#$PORT <= 65535)) ||
-      die "Geçersiz port: $PORT"
+    is_valid_port "$PORT" || die "Geçersiz port: $PORT"
+    PORT="$((10#$PORT))"
   fi
 }
 
@@ -70,7 +77,7 @@ render_unit() {
   local env_file_line=""
 
   [[ -n "$PORT" ]] && port_line="Environment=PORT=$PORT"
-  [[ "$ENV_FILE" -eq 1 ]] && env_file_line="EnvironmentFile=/home/${TARGET_USER}/app/.env"
+  [[ "$ENV_FILE" -eq 1 ]] && env_file_line="EnvironmentFile=${TARGET_HOME}/app/.env"
 
   TEMP_UNIT="$(mktemp "/tmp/${SVC_NAME}.XXXXXX.service")"
   USER="$TARGET_USER" \
@@ -78,16 +85,14 @@ render_unit() {
   DESC="$DESCRIPTION" \
   PORT_LINE="$port_line" \
   ENV_FILE_LINE="$env_file_line" \
-    envsubst <"$REPO_ROOT/templates/systemd/service.template" >"$TEMP_UNIT"
+    envsubst '${USER} ${EXEC_NPM} ${DESC} ${PORT_LINE} ${ENV_FILE_LINE}' \
+      <"$REPO_ROOT/templates/systemd/service.template" >"$TEMP_UNIT"
 }
 
 install_unit() {
-  local destination="/etc/systemd/system/${SVC_NAME}.service"
-
-  systemd-analyze verify "$TEMP_UNIT"
-  install -m 0644 "$TEMP_UNIT" "$destination"
-  systemctl daemon-reload
-  echo "Service file created at $destination"
+  systemd_install_unit \
+    "$TEMP_UNIT" "${SVC_NAME}.service" /var/backups/shman/systemd
+  echo "Service file created at /etc/systemd/system/${SVC_NAME}.service"
 }
 
 cleanup() {
@@ -100,7 +105,7 @@ main() {
   require_root
   require_command_or_install npm "sudo ./server/install.sh --node"
   require_command_or_install envsubst "sudo ./server/install.sh --node"
-  require_commands id mktemp systemd-analyze install systemctl rm
+  require_commands getent cut mktemp systemd-analyze install systemctl rm
   parse_arguments "$@"
   validate_inputs
   render_unit

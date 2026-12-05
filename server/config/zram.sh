@@ -4,6 +4,10 @@ set -Eeuo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/config.sh
+source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/packages.sh
+source "$REPO_ROOT/lib/packages.sh"
 
 KERNEL=""
 INITRD=""
@@ -17,11 +21,9 @@ load_kernel_context() {
 validate_dependencies() {
   require_commands \
     uname modinfo modprobe systemctl swapon awk grep zramctl sysctl \
-    update-initramfs lsinitramfs dpkg-query
+    update-initramfs lsinitramfs mktemp install rm
 
-  if [[ "$(dpkg-query -W -f='${Status}' systemd-zram-generator 2>/dev/null || true)" != "install ok installed" ]]; then
-    die "systemd-zram-generator kurulu değil. Önce çalıştır: sudo ./server/install.sh --zram"
-  fi
+  require_packages "sudo ./server/install.sh --zram" systemd-zram-generator
 
   modinfo zram &>/dev/null ||
     die "zram kernel modülü bulunamadı. Önce çalıştır: sudo ./server/install.sh --zram"
@@ -31,7 +33,7 @@ configure_zram_generator() {
   echo
   echo "=== Configuring ZRAM ==="
 
-  cat >/etc/systemd/zram-generator.conf <<'EOF'
+  write_config_file /etc/systemd/zram-generator.conf 0644 /var/backups/shman/zram <<'EOF'
 [zram0]
 zram-size = ram / 2
 compression-algorithm = zstd
@@ -43,10 +45,8 @@ configure_early_module_loading() {
   echo
   echo "=== Configuring early zram module loading ==="
 
-  touch /etc/initramfs-tools/modules
-  if ! grep -qxF 'zram' /etc/initramfs-tools/modules; then
-    echo 'zram' >> /etc/initramfs-tools/modules
-  fi
+  ensure_config_line \
+    /etc/initramfs-tools/modules zram /var/backups/shman/zram
 
   # Rebuild initramfs when zram is missing from it.
   if [[ ! -f "$INITRD" ]]; then
@@ -67,7 +67,7 @@ configure_swappiness() {
   echo
   echo "=== Configuring swappiness ==="
 
-  cat >/etc/sysctl.d/99-zram.conf <<'EOF'
+  write_config_file /etc/sysctl.d/99-zram.conf 0644 /var/backups/shman/zram <<'EOF'
 vm.swappiness=100
 EOF
 

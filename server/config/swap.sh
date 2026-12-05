@@ -4,6 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/config.sh
+source "$REPO_ROOT/lib/config.sh"
 
 SWAP_SIZE=""
 SWAP_FILE="/swapfile"
@@ -57,7 +59,7 @@ ensure_fstab_entry() {
     return 0
   fi
 
-  printf '%s\n' "$FSTAB_ENTRY" >>/etc/fstab
+  ensure_config_line /etc/fstab "$FSTAB_ENTRY" /var/backups/shman/fstab
   echo "/etc/fstab kaydı eklendi."
 }
 

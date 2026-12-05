@@ -4,6 +4,10 @@ set -Eeuo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/packages.sh
+source "$REPO_ROOT/lib/packages.sh"
+# shellcheck source=../../lib/config.sh
+source "$REPO_ROOT/lib/config.sh"
 
 unit_exists() {
     systemctl cat "$1" &>/dev/null
@@ -32,11 +36,8 @@ disable_unit() {
 }
 
 validate_dependencies() {
-  require_commands systemctl findmnt free ps grep head dpkg-query
-
-  if [[ "$(dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null || true)" != "install ok installed" ]]; then
-    die "unattended-upgrades kurulu değil. Önce çalıştır: sudo ./server/install.sh --base"
-  fi
+  require_commands systemctl findmnt free ps grep head mktemp install rm
+  require_packages "sudo ./server/install.sh --base" unattended-upgrades
 }
 
 disable_unnecessary_vm_services() {
@@ -90,7 +91,7 @@ configure_automatic_updates() {
   echo
   echo "=== Configuring automatic Ubuntu updates ==="
 
-  cat >/etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+  write_config_file /etc/apt/apt.conf.d/20auto-upgrades 0644 /var/backups/shman/apt <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 EOF

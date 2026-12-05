@@ -4,6 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../lib/packages.sh
+source "$REPO_ROOT/lib/packages.sh"
 
 INSTALL_SSH=0
 INSTALL_FWKNOP=0
@@ -53,8 +55,8 @@ install_packages() {
     [[ "$INSTALL_FWKNOP" -eq 1 ]] || packages+=(openssh-client)
   fi
 
-  apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y "${packages[@]}"
+  apt_update
+  apt_install "${packages[@]}"
 }
 
 main() {

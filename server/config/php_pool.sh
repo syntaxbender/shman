@@ -6,6 +6,8 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../../lib/config.sh
 source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/user.sh
+source "$REPO_ROOT/lib/user.sh"
 
 USERNAME=""
 PHP_VERSION=""
@@ -15,9 +17,9 @@ POOL_CONF_STAGE=""
 
 read_target_user() {
   read -rp "Hangi kullanıcı için pool oluşturulsun? (örn: myuser): " USERNAME
-  [[ "$USERNAME" =~ ^[a-z_][a-z0-9_-]*\$?$ ]] ||
+  user_is_valid_name "$USERNAME" ||
     die "Geçerli bir Linux kullanıcı adı girilmelidir."
-  id "$USERNAME" >/dev/null 2>&1 || die "Kullanıcı bulunamadı: $USERNAME"
+  user_require "$USERNAME"
 }
 
 collect_php_versions() {
@@ -69,10 +71,10 @@ validate_and_reload_fpm() {
 
   require_commands "$fpm_command" systemctl
 
-  if ! install_validated_config \
-    "$POOL_CONF_STAGE" "$POOL_CONF_FILE" 0644 \
+  if ! install_config_file \
+    "$POOL_CONF_STAGE" "$POOL_CONF_FILE" 0644 root root /var/backups/shman/php \
     "$fpm_command" -t; then
-    die "PHP-FPM yapılandırması geçersiz; pool değişikliği geri alındı."
+    die "PHP-FPM pool yapılandırması uygulanamadı."
   fi
 
   systemctl reload-or-restart "$fpm_service"
@@ -87,7 +89,7 @@ cleanup() {
 
 main() {
   require_root
-  require_commands id ls grep mktemp cp install rm
+  require_commands getent ls grep mktemp cp install rm
   read_target_user
   collect_php_versions
   select_php_version

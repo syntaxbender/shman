@@ -4,6 +4,10 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../lib/config.sh
+source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../lib/packages.sh
+source "$REPO_ROOT/lib/packages.sh"
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -120,14 +124,6 @@ parse_arguments() {
   done
 }
 
-apt_update() {
-  apt-get update
-}
-
-apt_install() {
-  DEBIAN_FRONTEND=noninteractive apt-get install -y "$@"
-}
-
 run_needrestart() {
   needrestart -r a
 }
@@ -191,15 +187,15 @@ install_postgresql() {
 
   log "PostgreSQL 17 kuruluyor."
   apt_install curl ca-certificates
-  require_commands curl install
+  require_commands curl install mktemp rm
   install -d /usr/share/postgresql-common/pgdg
   curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
     --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
   # shellcheck source=/etc/os-release
   source /etc/os-release
-  printf '%s\n' \
-    "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main" \
-    >/etc/apt/sources.list.d/pgdg.list
+  write_config_file /etc/apt/sources.list.d/pgdg.list 0644 /var/backups/shman/apt <<EOF
+deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main
+EOF
   apt_update
   apt_install postgresql-contrib-17 postgresql-17
   run_needrestart
@@ -293,7 +289,7 @@ install_forgejo() {
 
   log "Forgejo binary ve sistem kullanıcısı kuruluyor."
   apt_install curl wget ca-certificates openssl gettext-base
-  require_commands curl grep sort tail wget chmod id adduser install
+  require_commands curl grep sort tail wget chmod install
   forgejo_version="$(
     curl -fsSL https://codeberg.org/forgejo/forgejo/releases |
       grep -oP 'forgejo/releases/download/v\K[0-9.]+' |
@@ -306,25 +302,16 @@ install_forgejo() {
     "https://codeberg.org/forgejo/forgejo/releases/download/v${forgejo_version}/forgejo-${forgejo_version}-linux-amd64"
   chmod 0755 /usr/local/bin/forgejo
 
-  if ! id git &>/dev/null; then
-    adduser --system --shell /bin/bash --gecos 'Git Version Control' \
-      --group --disabled-password --home /home/git git
-  fi
+  "$REPO_ROOT/server/config/user.sh" \
+    --user git \
+    --system \
+    --home /home/git \
+    --shell /bin/bash \
+    --gecos "Git Version Control"
 
   install -d -m 0750 -o git -g git /var/lib/forgejo
   install -d -m 0750 -o root -g git /etc/forgejo
   log "Forgejo kuruldu; uygulama yapılandırması yazılmadı." "success"
-}
-
-persistence_packages_installed() {
-  local package
-  local status
-
-  command -v dpkg-query >/dev/null 2>&1 || return 1
-  for package in iptables-persistent netfilter-persistent; do
-    status="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" || return 1
-    [[ "$status" == "install ok installed" ]] || return 1
-  done
 }
 
 install_firewall_packages_safely() {
@@ -335,7 +322,7 @@ install_firewall_packages_safely() {
 
   [[ "$FIREWALL_PACKAGES_READY" -eq 0 ]] || return 0
   apt_install iproute2 procps
-  if persistence_packages_installed; then
+  if packages_are_installed iptables-persistent netfilter-persistent; then
     FIREWALL_PACKAGES_READY=1
     return 0
   fi

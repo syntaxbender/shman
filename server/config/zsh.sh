@@ -4,6 +4,12 @@ set -Eeuo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/config.sh
+source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/packages.sh
+source "$REPO_ROOT/lib/packages.sh"
+# shellcheck source=../../lib/user.sh
+source "$REPO_ROOT/lib/user.sh"
 
 TARGET_USER="${TARGET_USER:-${SUDO_USER:-ubuntu}}"
 TARGET_HOME=""
@@ -11,12 +17,11 @@ TARGET_GROUP=""
 P10K_DIR=""
 ZSHRC=""
 ZSH_BIN=""
+ZSHRC_STAGE=""
 
 load_target_user() {
-  id "$TARGET_USER" &>/dev/null || die "User not found: $TARGET_USER"
-
-  TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
-  TARGET_GROUP="$(id -gn "$TARGET_USER")"
+  TARGET_HOME="$(user_get_home "$TARGET_USER")"
+  TARGET_GROUP="$(user_get_group "$TARGET_USER")"
   P10K_DIR="$TARGET_HOME/.local/share/powerlevel10k"
   ZSHRC="$TARGET_HOME/.zshrc"
 
@@ -25,16 +30,10 @@ load_target_user() {
 }
 
 validate_dependencies() {
-  local package
-  local status
-
-  require_commands id getent cut install runuser git touch chown cp grep usermod zsh dpkg-query
-
-  for package in zsh git fzf zsh-autosuggestions zsh-syntax-highlighting; do
-    status="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)"
-    [[ "$status" == "install ok installed" ]] ||
-      die "$package kurulu değil. Önce çalıştır: sudo ./server/install.sh --zsh"
-  done
+  require_commands id getent cut install runuser git cp grep usermod zsh mktemp rm stat
+  require_packages \
+    "sudo ./server/install.sh --zsh" \
+    zsh git fzf zsh-autosuggestions zsh-syntax-highlighting
 }
 
 install_powerlevel10k() {
@@ -57,19 +56,18 @@ install_powerlevel10k() {
 }
 
 configure_zshrc() {
-  touch "$ZSHRC"
-  chown "$TARGET_USER:$TARGET_GROUP" "$ZSHRC"
+  local mode=0644
 
-  if grep -qF '### OCI-ZSH-BEGIN ###' "$ZSHRC"; then
+  if [[ -f "$ZSHRC" ]] && grep -qF '### OCI-ZSH-BEGIN ###' "$ZSHRC"; then
     return 0
   fi
 
-  if [[ -s "$ZSHRC" ]]; then
-    cp "$ZSHRC" "${ZSHRC}.bak"
-    chown "$TARGET_USER:$TARGET_GROUP" "${ZSHRC}.bak"
+  ZSHRC_STAGE="$(mktemp)"
+  if [[ -f "$ZSHRC" ]]; then
+    mode="$(stat -Lc '%a' -- "$ZSHRC")"
+    cp -- "$ZSHRC" "$ZSHRC_STAGE"
   fi
-
-  cat >>"$ZSHRC" <<'EOF'
+  cat >>"$ZSHRC_STAGE" <<'EOF'
 
 ### OCI-ZSH-BEGIN ###
 
@@ -110,12 +108,14 @@ source "$HOME/.local/share/powerlevel10k/powerlevel10k.zsh-theme"
 ### OCI-ZSH-END ###
 EOF
 
-  chown "$TARGET_USER:$TARGET_GROUP" "$ZSHRC"
+  install_config_file \
+    "$ZSHRC_STAGE" "$ZSHRC" "$mode" "$TARGET_USER" "$TARGET_GROUP" \
+    /var/backups/shman/zsh
 }
 
 set_default_shell() {
   ZSH_BIN="$(command -v zsh)"
-  if [[ "$(getent passwd "$TARGET_USER" | cut -d: -f7)" == "$ZSH_BIN" ]]; then
+  if [[ "$(user_get_shell "$TARGET_USER")" == "$ZSH_BIN" ]]; then
     return 0
   fi
 
@@ -127,12 +127,16 @@ print_completion_summary() {
   echo
   echo "=== DONE ==="
   echo "Default shell:"
-  getent passwd "$TARGET_USER" | cut -d: -f7
+  user_get_shell "$TARGET_USER"
 
   echo
   echo "Reconnect via SSH."
   echo "Then run:"
   echo "  p10k configure"
+}
+
+cleanup() {
+  [[ -z "$ZSHRC_STAGE" ]] || rm -f -- "$ZSHRC_STAGE"
 }
 
 main() {
@@ -145,4 +149,5 @@ main() {
   print_completion_summary
 }
 
+trap cleanup EXIT
 main "$@"

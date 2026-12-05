@@ -4,6 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 # shellcheck source=../../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../../lib/config.sh
+source "$REPO_ROOT/lib/config.sh"
 
 WEB_SERVER="nginx"
 INPUT_DOMAINS=()
@@ -18,8 +20,12 @@ prepare_nginx_tls_files() {
     die "Certbot Nginx eklentisi eksik. Önce çalıştır: sudo ./server/install.sh --certbot"
 
   install -d -m 0755 /etc/letsencrypt
-  install -m 0644 "$tls_source" /etc/letsencrypt/options-ssl-nginx.conf
-  install -m 0644 "$dhparam_source" /etc/letsencrypt/ssl-dhparams.pem
+  install_config_file \
+    "$tls_source" /etc/letsencrypt/options-ssl-nginx.conf \
+    0644 root root /var/backups/shman/certbot
+  install_config_file \
+    "$dhparam_source" /etc/letsencrypt/ssl-dhparams.pem \
+    0644 root root /var/backups/shman/certbot
 }
 
 parse_arguments() {
@@ -49,7 +55,7 @@ validate_inputs() {
     die "--web-server nginx veya apache olmalıdır."
 
   for domain in "${INPUT_DOMAINS[@]}"; do
-    [[ "$domain" =~ ^([a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,63}$ ]] ||
+    is_valid_domain "$domain" ||
       die "Geçersiz domain: $domain"
   done
 }

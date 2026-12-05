@@ -6,6 +6,8 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../../lib/config.sh
 source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/nginx.sh
+source "$REPO_ROOT/lib/nginx.sh"
 
 PROXY_PASS=""
 DOMAIN=""
@@ -15,10 +17,7 @@ SSL_DISABLED=0
 
 TARGET_CONFIG=""
 ENABLED_CONFIG=""
-BACKUP_FILE=""
 TEMP_CONFIG=""
-CONFIG_EXISTED=0
-ENABLED_EXISTED=0
 
 parse_arguments() {
   while [[ $# -gt 0 ]]; do
@@ -55,25 +54,13 @@ validate_inputs() {
 
   [[ -n "$PROXY_PASS" && -n "$DOMAIN" ]] ||
     die "--proxy-pass ve --domain zorunludur."
-  [[ "$DOMAIN" =~ ^([a-zA-Z0-9-]+\.)+[a-zA-Z0-9-]{2,63}$ ]] ||
+  is_valid_domain "$DOMAIN" ||
     die "Geçersiz domain: $DOMAIN"
   [[ "$PROXY_PASS" =~ $proxy_regex ]] ||
     die "Geçersiz proxy adresi: $PROXY_PASS"
 
   TARGET_CONFIG="/etc/nginx/sites-available/${DOMAIN}.conf"
   ENABLED_CONFIG="/etc/nginx/sites-enabled/${DOMAIN}.conf"
-}
-
-capture_existing_config() {
-  if [[ -f "$TARGET_CONFIG" ]]; then
-    CONFIG_EXISTED=1
-    BACKUP_FILE="$(backup_file "$TARGET_CONFIG" /etc/nginx/sites-available/deadsites)"
-    echo "Önceki config yedeklendi: $BACKUP_FILE"
-  fi
-
-  if [[ -e "$ENABLED_CONFIG" || -L "$ENABLED_CONFIG" ]]; then
-    ENABLED_EXISTED=1
-  fi
 }
 
 render_config() {
@@ -115,38 +102,13 @@ render_config() {
   LISTEN_LINE="$listen_line" \
   SSL_LINES="$ssl_lines" \
     envsubst '${LISTEN_LINE} ${SERVER_NAME_LINE} ${PROXY_PASS} ${WEBSOCKET_LINE} ${SSL_LINES}' \
-    <"$REPO_ROOT/templates/nginx/site.template" >"$TEMP_CONFIG"
+      <"$REPO_ROOT/templates/nginx/site.template" >"$TEMP_CONFIG"
 
   if [[ "$WWW_REDIRECT" -eq 1 ]]; then
     DOMAIN="$DOMAIN" LISTEN_LINE="$listen_line" SSL_LINES="$ssl_lines" \
       envsubst '${LISTEN_LINE} ${DOMAIN} ${SSL_LINES}' \
-      <"$REPO_ROOT/templates/nginx/site_redirect.template" >>"$TEMP_CONFIG"
+        <"$REPO_ROOT/templates/nginx/site_redirect.template" >>"$TEMP_CONFIG"
   fi
-}
-
-restore_previous_config() {
-  if [[ "$CONFIG_EXISTED" -eq 1 ]]; then
-    restore_file_backup "$BACKUP_FILE" "$TARGET_CONFIG"
-  else
-    rm -f -- "$TARGET_CONFIG"
-  fi
-
-  if [[ "$ENABLED_EXISTED" -eq 0 ]]; then
-    rm -f -- "$ENABLED_CONFIG"
-  fi
-}
-
-install_and_verify_config() {
-  install -m 0644 "$TEMP_CONFIG" "$TARGET_CONFIG"
-  ln -sfn "$TARGET_CONFIG" "$ENABLED_CONFIG"
-
-  if ! nginx -t; then
-    restore_previous_config
-    die "Nginx doğrulaması başarısız; önceki config geri yüklendi."
-  fi
-
-  systemctl reload nginx || systemctl restart nginx
-  echo "Nginx config uygulandı: $TARGET_CONFIG"
 }
 
 cleanup() {
@@ -159,12 +121,12 @@ main() {
   require_root
   require_command_or_install nginx "sudo ./server/install.sh --nginx"
   require_command_or_install envsubst "sudo ./server/install.sh --nginx"
-  require_commands mktemp install ln systemctl cp grep sed basename date mkdir
+  require_commands mktemp install ln systemctl cp mv rm mkdir readlink
   parse_arguments "$@"
   validate_inputs
-  capture_existing_config
   render_config
-  install_and_verify_config
+  nginx_install_site "$TEMP_CONFIG" "$TARGET_CONFIG" "$ENABLED_CONFIG"
+  echo "Nginx config uygulandı: $TARGET_CONFIG"
 }
 
 trap cleanup EXIT
