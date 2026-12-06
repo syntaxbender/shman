@@ -92,7 +92,7 @@ config_help() {
       ;;
     zram) description="ZRAM swap ve swappiness ayarlarını yapılandırır." ;;
     zsh)
-      description="Zsh ortamını ve varsayılan shell'i yapılandırır. Hedef kullanıcı sudo TARGET_USER=KULLANICI $command ile seçilebilir."
+      description="Oh My Zsh ve Powerlevel10k kurar, .zshrc dosyasını ve varsayılan shell'i yapılandırır. Hedef kullanıcı sudo TARGET_USER=KULLANICI $command ile seçilebilir."
       ;;
     oci) description="VM servislerini ve otomatik güncelleme ayarlarını düzenler." ;;
     ssh-key) description="tmpfs üzerinde SSH anahtarı üretir, varsa KeePassXC veritabanına kaydeder ve public key'i uzak hesaba kopyalar." ;;

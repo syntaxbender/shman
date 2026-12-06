@@ -162,5 +162,9 @@ Seçenekleri görmek için komutun sonuna `--help` ekle.
 | Forgejo | [`forgejo`](server/config/forgejo.sh) | SQLite ile uygulama ayarını, systemd servisini ve Nginx reverse proxy’yi hazırlar. |
 | Disk swap | [`swap`](server/config/swap.sh) | `--size` ile verilen MB boyutunda `/swapfile` oluşturur ve `/etc/fstab` kaydını ekler. |
 | ZRAM | [`zram`](server/config/zram.sh) | Sıkıştırılmış RAM swap’ini, initramfs modül listesini ve swappiness değerini ayarlar. |
-| Zsh | [`zsh`](server/config/zsh.sh) | Powerlevel10k, `.zshrc` ve varsayılan kullanıcı shell’ini yapılandırır. |
+| Zsh | [`zsh`](server/config/zsh.sh) | Oh My Zsh’i kurar, Powerlevel10k temasını ve `git`, `fzf`, `zsh-autosuggestions`, `zsh-syntax-highlighting` eklentilerini etkinleştirir. |
 | OCI / VM | [`oci`](server/config/oci.sh) | VM servislerini, otomatik APT güncellemelerini ve Snap başlatma biçimini düzenler. |
+
+Zsh oturumunda etkin eklentileri `omz plugin list --enabled` ile görebilirsin.
+Eklenti açıp kapatmak için `omz plugin enable <eklenti>` ve
+`omz plugin disable <eklenti>` komutlarını kullan.

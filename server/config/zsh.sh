@@ -14,7 +14,7 @@ source "$REPO_ROOT/lib/user.sh"
 TARGET_USER="${TARGET_USER:-${SUDO_USER:-ubuntu}}"
 TARGET_HOME=""
 TARGET_GROUP=""
-P10K_DIR=""
+OMZ_DIR=""
 ZSHRC=""
 ZSH_BIN=""
 ZSHRC_STAGE=""
@@ -22,7 +22,7 @@ ZSHRC_STAGE=""
 load_target_user() {
   TARGET_HOME="$(user_get_home "$TARGET_USER")"
   TARGET_GROUP="$(user_get_group "$TARGET_USER")"
-  P10K_DIR="$TARGET_HOME/.local/share/powerlevel10k"
+  OMZ_DIR="$TARGET_HOME/.oh-my-zsh"
   ZSHRC="$TARGET_HOME/.zshrc"
 
   echo "Target user: $TARGET_USER"
@@ -30,46 +30,103 @@ load_target_user() {
 }
 
 validate_dependencies() {
-  require_commands id getent cut install runuser git cp grep usermod zsh mktemp rm stat
+  require_commands id getent cut install runuser git awk cmp ln mkdir usermod zsh mktemp rm stat
   require_packages \
     "sudo ./shman.sh --install server --zsh" \
     zsh git fzf zsh-autosuggestions zsh-syntax-highlighting
 }
 
-install_powerlevel10k() {
-  install -d \
-    -o "$TARGET_USER" \
-    -g "$TARGET_GROUP" \
-    "$TARGET_HOME/.local/share"
+install_zsh_component() {
+  local name="$1" url="$2" directory="$3" entrypoint="$4"
 
-  if [[ -d "$P10K_DIR/.git" ]]; then
-    echo "Powerlevel10k already installed."
+  if [[ -r "$directory/$entrypoint" ]]; then
+    echo "$name already installed."
     return 0
   fi
 
-  echo "Installing Powerlevel10k..."
-  runuser -u "$TARGET_USER" -- \
-    env HOME="$TARGET_HOME" \
-    git clone --depth=1 \
-    https://github.com/romkatv/powerlevel10k.git \
-    "$P10K_DIR"
+  echo "Installing $name..."
+  runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" \
+    git clone --depth=1 "$url" "$directory"
+}
+
+install_zsh_components() {
+  local custom="$OMZ_DIR/custom"
+  local theme="$custom/themes/powerlevel10k"
+  local legacy_theme="$TARGET_HOME/.local/share/powerlevel10k"
+  local plugin directory
+
+  install_zsh_component "Oh My Zsh" https://github.com/ohmyzsh/ohmyzsh.git \
+    "$OMZ_DIR" oh-my-zsh.sh
+  runuser -u "$TARGET_USER" -- mkdir -p "$custom/themes"
+  if [[ ! -e "$theme" && ! -L "$theme" && -r "$legacy_theme/powerlevel10k.zsh-theme" ]]; then
+    runuser -u "$TARGET_USER" -- ln -sT "$legacy_theme" "$theme"
+  else
+    install_zsh_component Powerlevel10k https://github.com/romkatv/powerlevel10k.git \
+      "$theme" powerlevel10k.zsh-theme
+  fi
+
+  for plugin in zsh-autosuggestions zsh-syntax-highlighting; do
+    directory="$custom/plugins/$plugin"
+    [[ ! -r "$directory/$plugin.plugin.zsh" ]] || continue
+    runuser -u "$TARGET_USER" -- mkdir -p "$directory"
+    runuser -u "$TARGET_USER" -- ln -sT "/usr/share/$plugin/$plugin.zsh" \
+      "$directory/$plugin.plugin.zsh"
+  done
 }
 
 configure_zshrc() {
   local mode=0644
-
-  if [[ -f "$ZSHRC" ]] && grep -qF '### OCI-ZSH-BEGIN ###' "$ZSHRC"; then
-    return 0
-  fi
+  local original=/dev/null
 
   ZSHRC_STAGE="$(mktemp)"
   if [[ -f "$ZSHRC" ]]; then
     mode="$(stat -Lc '%a' -- "$ZSHRC")"
-    cp -- "$ZSHRC" "$ZSHRC_STAGE"
+    original="$ZSHRC"
   fi
-  cat >>"$ZSHRC_STAGE" <<'EOF'
 
+  awk '
+    function write_block( count, lines, i) {
+      count = split(block, lines, ORS)
+      for (i = 1; i < count; i++)
+        print (plugin_line != "" && lines[i] ~ /^plugins=\(/ ? plugin_line : lines[i])
+      written = 1
+    }
+    FILENAME == "-" { block = block $0 ORS; next }
+    $0 == "### OCI-ZSH-BEGIN ###" { inside = 1; next }
+    inside && !written && /^plugins=\(/ { plugin_line = $0; next }
+    inside && $0 == "### OCI-ZSH-END ###" {
+      inside = 0
+      if (!written) write_block()
+      next
+    }
+    !inside { print }
+    END {
+      if (inside) exit 1
+      if (!written) write_block()
+    }
+  ' - "$original" >"$ZSHRC_STAGE" <<'EOF' || die "Could not update the Shman block in $ZSHRC."
 ### OCI-ZSH-BEGIN ###
+
+# Keep plugins from earlier user configuration.
+typeset -a shman_previous_plugins=("${plugins[@]}")
+typeset -aU plugins
+plugins=("${plugins[@]}" git fzf zsh-autosuggestions zsh-syntax-highlighting)
+if (( plugins[(Ie)zsh-syntax-highlighting] )); then
+    set -A plugins "${(@)plugins:#zsh-syntax-highlighting}" zsh-syntax-highlighting
+fi
+
+if (( ${+functions[omz]} )); then
+    # Oh My Zsh was already loaded by the user's .zshrc.
+    typeset -a shman_new_plugins=("${(@)plugins:|shman_previous_plugins}")
+    (( $#shman_new_plugins == 0 )) || omz plugin load "${shman_new_plugins[@]}"
+    (( ${+functions[p10k]} )) || omz theme use powerlevel10k/powerlevel10k
+    unset shman_new_plugins
+else
+    export ZSH="$HOME/.oh-my-zsh"
+    ZSH_THEME="powerlevel10k/powerlevel10k"
+    source "$ZSH/oh-my-zsh.sh"
+fi
+unset shman_previous_plugins
 
 # History
 HISTFILE="$HOME/.zsh_history"
@@ -79,34 +136,17 @@ SAVEHIST=10000
 setopt HIST_IGNORE_DUPS
 setopt SHARE_HISTORY
 
-# Completion
-autoload -Uz compinit
-compinit
-
-# Powerlevel10k
-source "$HOME/.local/share/powerlevel10k/powerlevel10k.zsh-theme"
-
-# fzf
-[[ -f /usr/share/doc/fzf/examples/completion.zsh ]] && \
-    source /usr/share/doc/fzf/examples/completion.zsh
-
-[[ -f /usr/share/doc/fzf/examples/key-bindings.zsh ]] && \
-    source /usr/share/doc/fzf/examples/key-bindings.zsh
-
-# Autosuggestions
-[[ -f /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && \
-    source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
-
 # Powerlevel10k configuration
 [[ -f "$HOME/.p10k.zsh" ]] && \
     source "$HOME/.p10k.zsh"
 
-# Syntax highlighting should be loaded last
-[[ -f /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
-    source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-
 ### OCI-ZSH-END ###
 EOF
+
+  if cmp -s -- "$ZSHRC_STAGE" "$original"; then
+    return 0
+  fi
+  zsh -fn "$ZSHRC_STAGE" || die "Invalid Zsh configuration: $ZSHRC"
 
   install_config_file \
     "$ZSHRC_STAGE" "$ZSHRC" "$mode" "$TARGET_USER" "$TARGET_GROUP" \
@@ -143,7 +183,7 @@ main() {
   require_root
   validate_dependencies
   load_target_user
-  install_powerlevel10k
+  install_zsh_components
   configure_zshrc
   set_default_shell
   print_completion_summary
