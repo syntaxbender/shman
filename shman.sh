@@ -95,7 +95,11 @@ config_help() {
       description="Oh My Zsh ve Powerlevel10k kurar, .zshrc dosyasını ve varsayılan shell'i yapılandırır. Hedef kullanıcı sudo TARGET_USER=KULLANICI $command ile seçilebilir."
       ;;
     oci) description="VM servislerini ve otomatik güncelleme ayarlarını düzenler." ;;
-    ssh-key) description="tmpfs üzerinde SSH anahtarı üretir, varsa KeePassXC veritabanına kaydeder ve public key'i uzak hesaba kopyalar." ;;
+    ssh-key)
+      description="tmpfs üzerinde SSH anahtarı üretir ve public key'i uzak hesaba kopyalar.
+KeePassXC CLI ve kayıtlı bir veritabanı varsa anahtar çiftini ve SSH Agent ayarını kaydeder.
+Otomatik yükleme için KeePassXC'de SSH Agent entegrasyonu açık olmalıdır."
+      ;;
     fwknop-exchange) description="SSH üzerinden FWKnop anahtarlarını değiş tokuş eder ve istemci profilini yazar." ;;
   esac
 
