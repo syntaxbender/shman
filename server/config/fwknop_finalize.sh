@@ -21,37 +21,6 @@ upsert_conf_line() {
   upsert_config_line "$conf_file" "^[[:space:]]*${key}[[:space:]]+" "$line"
 }
 
-rule_matches_ssh_port() {
-  local rule="$1"
-  local port="$2"
-  local dports token start end
-  local -a _ports=()
-
-  if [[ "$rule" =~ [[:space:]]--dport[[:space:]]${port}([[:space:]]|$) ]]; then
-    return 0
-  fi
-
-  if [[ "$rule" =~ [[:space:]]--dports[[:space:]] ]]; then
-    dports="${rule#* --dports }"
-    dports="${dports%% *}"
-    IFS=',' read -r -a _ports <<< "$dports"
-    for token in "${_ports[@]}"; do
-      if [[ "$token" == "$port" ]]; then
-        return 0
-      fi
-      if [[ "$token" == *:* ]]; then
-        start="${token%%:*}"
-        end="${token##*:}"
-        if [[ "$start" =~ ^[0-9]+$ && "$end" =~ ^[0-9]+$ ]] && (( port >= start && port <= end )); then
-          return 0
-        fi
-      fi
-    done
-  fi
-
-  return 1
-}
-
 PROFILE=""
 SERVER_USER=""
 SSH_PORT=""
@@ -71,9 +40,9 @@ SERVER_GPG_PW_CFG=""
 HMAC_KEY=""
 FWKNOPD_CONF="/etc/fwknop/fwknopd.conf"
 FWKNOPD_CONF_STAGE=""
-INPUT_POLICY=""
-SPA_RULE_FOUND=""
-SSH_RULE_SPECS=()
+SSH_V4_RULE=""
+SSH_V6_RULE=""
+XTABLES_WAIT_SECONDS=10
 
 collect_inputs() {
   read -rp "Profile adı, örn mail-prod: " PROFILE
@@ -90,6 +59,8 @@ collect_inputs() {
 
   read -rp "Network interface for fwknopd.conf [ens0]: " PCAP_INTF
   PCAP_INTF="${PCAP_INTF:-ens0}"
+  [[ "$PCAP_INTF" =~ ^[a-zA-Z0-9_.:-]{1,15}$ && -d "/sys/class/net/$PCAP_INTF" ]] ||
+    die "Geçersiz yerel ağ arayüzü: $PCAP_INTF"
 
   read -rp "fwknop UDP port [62201]: " SPA_PORT
   SPA_PORT="${SPA_PORT:-62201}"
@@ -210,8 +181,8 @@ GPG_FINGERPRINT_ID          $CLIENT_FPR_CSV
 HMAC_KEY_BASE64             $HMAC_KEY
 HMAC_DIGEST_TYPE            sha512
 
-CMD_CYCLE_OPEN              /usr/sbin/iptables -I INPUT -p tcp -s \$SRC --dport \$PORT -j ACCEPT
-CMD_CYCLE_CLOSE             /usr/sbin/iptables -D INPUT -p tcp -s \$SRC --dport \$PORT -j ACCEPT
+CMD_CYCLE_OPEN              /usr/sbin/iptables --wait $XTABLES_WAIT_SECONDS -I $NETFILTER_WAN_CHAIN -i $PCAP_INTF -s \$SRC -p tcp --dport $SSH_PORT -m comment --comment $NETFILTER_SPA_TAG -j ACCEPT
+CMD_CYCLE_CLOSE             /usr/sbin/iptables --wait $XTABLES_WAIT_SECONDS -D $NETFILTER_WAN_CHAIN -i $PCAP_INTF -s \$SRC -p tcp --dport $SSH_PORT -m comment --comment $NETFILTER_SPA_TAG -j ACCEPT
 CMD_CYCLE_TIMER             60
 EOF
 }
@@ -232,8 +203,12 @@ update_fwknopd_config() {
 
 restart_fwknop_server() {
   info "fwknop-server başlatılıyor/restart ediliyor..."
-  systemctl enable --now fwknop-server
+  fwknopd --exit-parse-config >/dev/null 2>&1 ||
+    die "FWKnop config doğrulaması başarısız. WAN SSH kuralları değiştirilmedi."
   systemctl restart fwknop-server
+  systemctl is-active --quiet fwknop-server ||
+    die "FWKnop servisi aktif değil. WAN SSH kuralları değiştirilmedi."
+  systemctl enable fwknop-server
 }
 
 require_firewall_dependencies() {
@@ -242,7 +217,7 @@ require_firewall_dependencies() {
   require_command_or_install netfilter-persistent "sudo ./server/install.sh --fwknop"
   require_commands iptables-save iptables-restore
   if ipv6_firewall_available; then
-    require_commands ip6tables-save ip6tables-restore
+    require_commands ip6tables ip6tables-save ip6tables-restore
   fi
 }
 
@@ -255,97 +230,160 @@ ipv6_firewall_available() {
   [[ -e /proc/sys/net/ipv6/conf/all/disable_ipv6 ]]
 }
 
-verify_firewall_baseline() {
-  info "iptables backend:"
-  iptables --version || true
+verify_wan_jump() {
+  local command="$1" interface="$2" rules line candidate rule_interface
+  local wan_interface="" jump_found=0
+  local interface_pattern='^-A INPUT -i ([^[:space:]]+) '
 
-  info "Mevcut INPUT kuralları:"
-  iptables -L INPUT -n -v --line-numbers
+  rules="$("$command" --wait "$XTABLES_WAIT_SECONDS" -S INPUT)" ||
+    die "$command INPUT kuralları okunamadı."
 
-  INPUT_POLICY="$(iptables -S INPUT | awk '/^-P INPUT/ {print $3}')"
-  if [[ "$INPUT_POLICY" != "DROP" ]]; then
-    die "INPUT policy DROP değil: $INPUT_POLICY
+  while IFS= read -r line; do
+    candidate="$(netfilter_wan_jump_interface "$line")" || continue
+    [[ -z "$wan_interface" ]] || die "$command için birden fazla WAN yönlendirmesi var."
+    wan_interface="$candidate"
+  done <<<"$rules"
 
-Bu script sıfırdan iptables yönetimi yapmaz."
-  fi
+  [[ -n "$wan_interface" ]] ||
+    die "$command için $NETFILTER_WAN_CHAIN yönlendirmesi bulunamadı. Önce güncel firewall.sh çalıştırılmalı."
+  [[ -z "$interface" || "$interface" == "$wan_interface" ]] ||
+    die "Seçilen $interface arayüzü, $command WAN yönlendirmesindeki $wan_interface ile uyuşmuyor."
+  # IPv6 may use a different WAN interface than IPv4.
+  interface="$wan_interface"
 
-  if iptables -S INPUT | grep -Eq -- '(-m conntrack .*--ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED)|-m state .*--state (RELATED,ESTABLISHED|ESTABLISHED,RELATED))'; then
-    info "ESTABLISHED,RELATED kuralı mevcut."
-  else
-    die "ESTABLISHED,RELATED ACCEPT kuralı bulunamadı."
-  fi
-
-  info "SPA UDP portu kontrol ediliyor..."
-  if iptables -S INPUT | grep -Eq -- "^-A INPUT .* -p udp .*--dport ${SPA_PORT} .* -j ACCEPT|^-A INPUT .*--dport ${SPA_PORT} .* -p udp .* -j ACCEPT"; then
-    SPA_RULE_FOUND="yes"
-  fi
-
-  if [[ -z "$SPA_RULE_FOUND" ]] && iptables -L INPUT -n | grep -Eq "udp dpt:${SPA_PORT}"; then
-    SPA_RULE_FOUND="yes"
-  fi
-
-  if [[ -z "$SPA_RULE_FOUND" ]]; then
-    die "SPA UDP portu ($SPA_PORT) için ACCEPT kuralı bulunamadı.
-
-Önce bunu manuel ekle:
-  sudo iptables -A INPUT -p udp --dport $SPA_PORT -j ACCEPT"
-  fi
-}
-
-collect_ssh_rules() {
-  local rule
-
-  info "INPUT zincirinde SSH portunu açan tüm tcp kurallar aranıyor..."
-  SSH_RULE_SPECS=()
-  while IFS= read -r rule; do
-    [[ "$rule" == "-A INPUT "* ]] || continue
-    [[ "$rule" =~ [[:space:]]-p[[:space:]]tcp([[:space:]]|$) ]] || continue
-    if rule_matches_ssh_port "$rule" "$SSH_PORT"; then
-      SSH_RULE_SPECS+=("${rule#-A INPUT }")
+  while IFS= read -r line; do
+    [[ "$line" == '-A INPUT '* ]] || continue
+    if netfilter_is_temporary_spa_rule "$line"; then
+      die "INPUT içinde eski bir geçici FWKnop izni var. Süresi dolduktan sonra tekrar dene."
     fi
-  done < <(iptables -S INPUT)
+    if [[ "$line" == "-A INPUT -i $interface -j $NETFILTER_WAN_CHAIN" ]]; then
+      jump_found=1
+      continue
+    fi
+    (( !jump_found )) || continue
+    if [[ "$line" =~ $interface_pattern ]]; then
+      rule_interface="${BASH_REMATCH[1]}"
+      if [[ "$rule_interface" == *+ ]]; then
+        [[ "$interface" == "${rule_interface%+}"* ]] || continue
+      elif [[ "$rule_interface" != "$interface" ]]; then
+        continue
+      fi
+    fi
+    die "$command $interface WAN yönlendirmesinden önce başka bir INPUT kuralı var: $line"
+  done <<<"$rules"
+  printf '%s\n' "$interface"
 }
 
-remove_ssh_rules() {
-  local rule_spec
-  local -a rule_parts=()
+inspect_wan_chain() {
+  local command="$1" interface="$2"
+  local -n ssh_rule="$3"
+  local rules line role match
+  local established=0 spa=0 drop=0
+  local state_pattern='^-m conntrack --ctstate (RELATED,ESTABLISHED|ESTABLISHED,RELATED)$'
+  local port_pattern='^-p (tcp|udp) (-m (tcp|udp) )?--dport ([0-9]+) -m conntrack --ctstate NEW$'
 
-  if [[ ${#SSH_RULE_SPECS[@]} -eq 0 ]]; then
-    warn "INPUT içinde port $SSH_PORT için tcp kuralı bulunamadı."
-    info "Devam ediliyor..."
-    return 0
+  interface="$(verify_wan_jump "$command" "$interface")" || exit 1
+  rules="$("$command" --wait "$XTABLES_WAIT_SECONDS" -S "$NETFILTER_WAN_CHAIN")" ||
+    die "$command $NETFILTER_WAN_CHAIN kuralları okunamadı."
+
+  while IFS= read -r line; do
+    [[ "$line" == "-A $NETFILTER_WAN_CHAIN "* ]] || continue
+    if netfilter_is_temporary_spa_rule "$line"; then
+      die "Geçici FWKnop izni hâlâ açık. Süresi dolduktan sonra tekrar dene."
+    fi
+    (( !drop )) || die "$command $NETFILTER_WAN_CHAIN son DROP kuralından sonra başka bir kural var."
+    role="$(netfilter_wan_rule_role "$line")" ||
+      die "$command $NETFILTER_WAN_CHAIN içinde yönetilmeyen kural var. Önce güncel firewall.sh çalıştırılmalı."
+    match="${line#-A "$NETFILTER_WAN_CHAIN" }"
+    match="${match%%-m comment --comment *}"
+    match="${match% }"
+
+    case "$role" in
+      drop)
+        [[ -z "$match" && "$line" == *' -j DROP' ]] ||
+          die "$command $interface için WAN DROP kuralı beklenen biçimde değil."
+        drop=1
+        ;;
+      established)
+        [[ "$match" =~ $state_pattern && "$line" == *' -j ACCEPT' ]] ||
+          die "$command $interface için mevcut bağlantı kuralı beklenen biçimde değil."
+        established=1
+        ;;
+      ssh|spa|service)
+        [[ "$match" =~ $port_pattern && "$line" == *' -j ACCEPT' ]] ||
+          die "$command $interface için port kuralı beklenen biçimde değil: $line"
+        if [[ "$role" == ssh ]]; then
+          [[ "${BASH_REMATCH[1]}" == tcp && "${BASH_REMATCH[4]}" == "$SSH_PORT" && -z "$ssh_rule" ]] ||
+            die "$command $interface üzerindeki SSH izni seçilen TCP/$SSH_PORT ile uyuşmuyor."
+          ssh_rule="${line#-A "$NETFILTER_WAN_CHAIN" }"
+        elif [[ "$role" == spa && "${BASH_REMATCH[1]}" == udp && "${BASH_REMATCH[4]}" == "$SPA_PORT" ]]; then
+          spa=1
+        elif [[ "${BASH_REMATCH[1]}" == tcp && "${BASH_REMATCH[4]}" == "$SSH_PORT" ]]; then
+          die "$command $interface üzerinde TCP/$SSH_PORT ayrıca başka bir servis için açık."
+        fi
+        ;;
+      icmp)
+        [[ "$line" == *' -j ACCEPT' ]] &&
+          [[ "$match" == '-p icmp'* || "$match" == '-p ipv6-icmp'* ]] ||
+          die "$command $interface için ICMP kuralı beklenen biçimde değil."
+        ;;
+      *) die "$command $interface için tanınmayan Shman kuralı: $line" ;;
+    esac
+  done <<<"$rules"
+
+  (( drop )) || die "$command $interface için WAN DROP kuralı bulunamadı. Önce güncel firewall.sh çalıştırılmalı."
+  if [[ "$command" == iptables ]]; then
+    (( established && spa )) ||
+      die "$interface üzerinde mevcut bağlantı veya UDP/$SPA_PORT SPA izni bulunamadı."
   fi
+  if [[ -n "$ssh_rule" ]]; then
+    (( established )) || die "$command $interface için mevcut bağlantıları koruyan izin bulunamadı."
+    info "$command $interface üzerinde kalıcı TCP/$SSH_PORT izni kaldırılacak."
+  else
+    info "$command $interface üzerinde kalıcı TCP/$SSH_PORT izni bulunmuyor."
+  fi
+}
 
-  echo
-  warn "Kaldırılacak INPUT tcp/$SSH_PORT kural(lar)ı:"
-  for rule_spec in "${SSH_RULE_SPECS[@]}"; do
-    echo "  - $rule_spec"
-  done
-  echo
+verify_firewall_baseline() {
+  SSH_V4_RULE=""
+  SSH_V6_RULE=""
+  inspect_wan_chain iptables "$PCAP_INTF" SSH_V4_RULE
+  if ipv6_firewall_available; then
+    inspect_wan_chain ip6tables "" SSH_V6_RULE
+    info "FWKnop geçici SSH izni IPv4 için çalışır. IPv6 WAN'da yeni SSH bağlantıları kapalı olacak."
+  else
+    info "IPv6 firewall tablosu kullanılamıyor. Yalnız IPv4 kontrol edildi."
+  fi
+  if [[ -n "$SSH_V4_RULE" || -n "$SSH_V6_RULE" ]]; then
+    ask_default_no "Shman'ın WAN SSH izinleri kaldırılsın mı?" || die "Kullanıcı iptal etti."
+  fi
+}
 
-  ask_default_no "Bu SSH kural(lar)ını kaldırmak istiyor musun?" ||
-    die "Kullanıcı iptal etti. SSH kuralları kaldırılmadı."
+remove_ssh_rule() {
+  local command="$1" rule="$2"
+  local -a args=()
 
-  for rule_spec in "${SSH_RULE_SPECS[@]}"; do
-    read -r -a rule_parts <<<"$rule_spec"
-    iptables -D INPUT "${rule_parts[@]}"
-  done
+  [[ -n "$rule" ]] || return 0
+  # The preflight has checked the full shape of this managed rule.
+  read -r -a args <<<"${rule//\"/}"
+  "$command" --wait "$XTABLES_WAIT_SECONDS" -D "$NETFILTER_WAN_CHAIN" "${args[@]}"
 }
 
 persist_firewall_rules() (
   local stage_dir v6_stage=""
 
-  info "Güncel INPUT kuralları:"
+  info "Güncel IPv4 INPUT ve $NETFILTER_WAN_CHAIN kuralları:"
   iptables -L INPUT -n -v --line-numbers
+  iptables -L "$NETFILTER_WAN_CHAIN" -n -v --line-numbers
 
   info "Mevcut iptables kuralları kalıcılaştırılıyor..."
   mkdir -p /etc/iptables
   stage_dir="$(mktemp -d /etc/iptables/.shman-rules.XXXXXX)"
   trap 'rm -f -- "$stage_dir/rules.v4" "$stage_dir/rules.v6"; rmdir -- "$stage_dir"' EXIT
-  netfilter_stage_rules iptables "$stage_dir/rules.v4" 10
+  netfilter_stage_rules iptables "$stage_dir/rules.v4" "$XTABLES_WAIT_SECONDS"
   if ipv6_firewall_available; then
     v6_stage="$stage_dir/rules.v6"
-    netfilter_stage_rules ip6tables "$v6_stage" 10
+    netfilter_stage_rules ip6tables "$v6_stage" "$XTABLES_WAIT_SECONDS"
   fi
   netfilter_install_rules "$stage_dir/rules.v4" "$v6_stage"
   systemctl enable netfilter-persistent
@@ -379,7 +417,7 @@ Server key ID:
 
 Test:
   fwknop -n $PROFILE -vv
-  ssh -p $SSH_PORT $SERVER_USER@SERVER
+  ssh -4 -p $SSH_PORT $SERVER_USER@SERVER
 
 EOF
 }
@@ -392,19 +430,19 @@ main() {
   derive_paths
   print_derived_values
   validate_exchange_files
+  verify_firewall_baseline
+  confirm_access_config_overwrite
+  load_access_secrets
   prepare_root_gpg_home
   load_server_private_key
   load_client_public_key_id
   remove_existing_client_key
   import_and_sign_client_key
-  confirm_access_config_overwrite
-  load_access_secrets
   write_access_config
   update_fwknopd_config
   restart_fwknop_server
-  verify_firewall_baseline
-  collect_ssh_rules
-  remove_ssh_rules
+  remove_ssh_rule ip6tables "$SSH_V6_RULE"
+  remove_ssh_rule iptables "$SSH_V4_RULE"
   persist_firewall_rules
   print_completion_summary
 }

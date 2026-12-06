@@ -119,27 +119,38 @@ detect_ssh_port() {
   fi
 }
 
-emit_wan_service_rules() {
-  local port
+emit_wan_rule() {
+  local role="$1" target="$2"
+  shift 2
 
+  printf '%s\n' "-A $NETFILTER_WAN_CHAIN ${*:+$* }-m comment --comment $NETFILTER_WAN_TAG:$role -j $target"
+}
+
+emit_wan_service_rules() {
+  local port role
+
+  if [[ -n "$SSH_PORT" ]]; then
+    emit_wan_rule ssh ACCEPT -p tcp --dport "$SSH_PORT" -m conntrack --ctstate NEW
+  fi
   for port in "${TCP_PORTS[@]}"; do
-    printf '%s\n' "-A $WAN_INPUT_CHAIN -p tcp --dport $port -m conntrack --ctstate NEW -j ACCEPT"
+    emit_wan_rule service ACCEPT -p tcp --dport "$port" -m conntrack --ctstate NEW
   done
 
   for port in "${UDP_PORTS[@]}"; do
-    printf '%s\n' "-A $WAN_INPUT_CHAIN -p udp --dport $port -m conntrack --ctstate NEW -j ACCEPT"
+    role=service
+    [[ "$port" != "$FWKNOP_PORT" ]] || role=spa
+    emit_wan_rule "$role" ACCEPT -p udp --dport "$port" -m conntrack --ctstate NEW
   done
 
-  printf '%s\n' "-A $WAN_INPUT_CHAIN -j DROP"
+  emit_wan_rule drop DROP
 }
 
 emit_ipv4_wan_rules() {
-  printf '%s\n' \
-    "-A INPUT -i $IPV4_WAN_INTERFACE -j $WAN_INPUT_CHAIN" \
-    "-A $WAN_INPUT_CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+  printf '%s\n' "-A INPUT -i $IPV4_WAN_INTERFACE -j $NETFILTER_WAN_CHAIN"
+  emit_wan_rule established ACCEPT -m conntrack --ctstate ESTABLISHED,RELATED
 
   if [[ "$PING_ENABLED" -eq 1 ]]; then
-    printf '%s\n' "-A $WAN_INPUT_CHAIN -p icmp -j ACCEPT"
+    emit_wan_rule icmp ACCEPT -p icmp
   fi
 
   emit_wan_service_rules
@@ -148,23 +159,22 @@ emit_ipv4_wan_rules() {
 emit_ipv6_wan_rules() {
   local icmpv6_type
 
-  printf '%s\n' "-A INPUT -i $IPV6_WAN_INTERFACE -j $WAN_INPUT_CHAIN"
-
+  printf '%s\n' "-A INPUT -i $IPV6_WAN_INTERFACE -j $NETFILTER_WAN_CHAIN"
   if [[ "$IPV6_ENABLED" -eq 0 ]]; then
-    printf '%s\n' "-A $WAN_INPUT_CHAIN -j DROP"
+    emit_wan_rule drop DROP
     return 0
   fi
 
-  printf '%s\n' "-A $WAN_INPUT_CHAIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+  emit_wan_rule established ACCEPT -m conntrack --ctstate ESTABLISHED,RELATED
 
   # ICMPv6 yalnızca ping değildir. Bu tipler IPv6 hata bildirimi,
   # Path MTU Discovery, multicast ve Neighbor Discovery için gereklidir.
   for icmpv6_type in 1 2 3 4 130 131 132 133 134 135 136 143; do
-    printf '%s\n' "-A $WAN_INPUT_CHAIN -p ipv6-icmp --icmpv6-type $icmpv6_type -j ACCEPT"
+    emit_wan_rule icmp ACCEPT -p ipv6-icmp --icmpv6-type "$icmpv6_type"
   done
 
   if [[ "$PING_ENABLED" -eq 1 ]]; then
-    printf '%s\n' "-A $WAN_INPUT_CHAIN -p ipv6-icmp --icmpv6-type 128 -j ACCEPT"
+    emit_wan_rule icmp ACCEPT -p ipv6-icmp --icmpv6-type 128
   fi
 
   emit_wan_service_rules
@@ -186,18 +196,19 @@ build_filter_ruleset() {
 
   : >"$destination"
   while IFS= read -r line; do
-    if [[ "$line" == ":$WAN_INPUT_CHAIN "* ]]; then
+    if netfilter_is_temporary_spa_rule "$line"; then
+      die "Geçici FWKnop izni hâlâ açık. Süresi dolduktan sonra tekrar dene."
+    elif [[ "$line" == ":$NETFILTER_WAN_CHAIN "* || "$line" == "-A $NETFILTER_WAN_CHAIN "* ]] ||
+      netfilter_wan_jump_interface "$line" >/dev/null; then
+      continue
+    elif netfilter_wan_rule_role "$line" >/dev/null; then
+      # Remove managed rules from the previous direct-INPUT layout.
       continue
     elif [[ "$line" == :FORWARD\ * && "$RESET_FORWARD" -eq 1 ]]; then
       printf '%s\n' ':FORWARD DROP [0:0]' >>"$destination"
       continue
     elif [[ "$line" == :OUTPUT\ * && "$RESET_OUTPUT" -eq 1 ]]; then
       printf '%s\n' ':OUTPUT ACCEPT [0:0]' >>"$destination"
-      continue
-    elif [[ "$line" == "-A $WAN_INPUT_CHAIN "* ]]; then
-      continue
-    elif [[ "$line" == -A\ * && \
-      ( "$line" == *" -j $WAN_INPUT_CHAIN"* || "$line" == *" -g $WAN_INPUT_CHAIN"* ) ]]; then
       continue
     elif [[ "$line" == -A\ FORWARD\ * && "$RESET_FORWARD" -eq 1 ]]; then
       continue
@@ -206,7 +217,7 @@ build_filter_ruleset() {
     fi
 
     if [[ "$wan_rules_emitted" -eq 0 && ( "$line" == -A\ * || "$line" == COMMIT ) ]]; then
-      printf ':%s - [0:0]\n' "$WAN_INPUT_CHAIN" >>"$destination"
+      printf ':%s - [0:0]\n' "$NETFILTER_WAN_CHAIN" >>"$destination"
       "$emit_wan_rules" >>"$destination"
       wan_rules_emitted=1
     fi
@@ -489,7 +500,6 @@ IPV6_CONFIG=/etc/sysctl.d/99-disable-ipv6.conf
 RULES_V4=/etc/iptables/rules.v4
 RULES_V6=/etc/iptables/rules.v6
 XTABLES_WAIT_SECONDS=10
-WAN_INPUT_CHAIN="SHMAN_WAN_IN"
 IPV4_WAN_INTERFACE=""
 IPV6_WAN_INTERFACE=""
 PING_ENABLED=0
@@ -575,7 +585,7 @@ echo "  - POP3S          (995)"
 echo "  - ICMP/Ping"
 echo "  - IPv6'yı kapatma"
 echo
-echo "WAN giriş trafiği özel bir zincirle filtrelenecek."
+echo "INPUT, seçilen WAN arayüzünü $NETFILTER_WAN_CHAIN zincirine yönlendirecek."
 echo "Diğer INPUT arayüzleri korunacak; FORWARD ve OUTPUT için ayrıca onay alınacak."
 echo
 }
@@ -662,7 +672,7 @@ echo "=== SSH ==="
 if ask_default_yes "SSH portu WAN'da açılsın mı?"; then
   SSH_PORT_DEFAULT="$(detect_ssh_port)"
   read_port "SSH TCP portu" "$SSH_PORT_DEFAULT" SSH_PORT
-  add_tcp_port "$SSH_PORT" "SSH"
+  echo "✓ TCP $SSH_PORT seçildi (SSH)"
 fi
 
 echo
@@ -856,7 +866,7 @@ print_final_status() {
 echo
 echo "Final IPv4 rules:"
 iptables --wait "$XTABLES_WAIT_SECONDS" -L INPUT -n -v --line-numbers
-iptables --wait "$XTABLES_WAIT_SECONDS" -L "$WAN_INPUT_CHAIN" -n -v --line-numbers
+iptables --wait "$XTABLES_WAIT_SECONDS" -L "$NETFILTER_WAN_CHAIN" -n -v --line-numbers
 iptables --wait "$XTABLES_WAIT_SECONDS" -L FORWARD -n -v --line-numbers
 iptables --wait "$XTABLES_WAIT_SECONDS" -L OUTPUT -n -v --line-numbers
 
@@ -864,7 +874,7 @@ if [[ -n "$V6_RULESET" ]]; then
   echo
   echo "Final IPv6 rules:"
   ip6tables --wait "$XTABLES_WAIT_SECONDS" -L INPUT -n -v --line-numbers
-  ip6tables --wait "$XTABLES_WAIT_SECONDS" -L "$WAN_INPUT_CHAIN" -n -v --line-numbers
+  ip6tables --wait "$XTABLES_WAIT_SECONDS" -L "$NETFILTER_WAN_CHAIN" -n -v --line-numbers
   ip6tables --wait "$XTABLES_WAIT_SECONDS" -L FORWARD -n -v --line-numbers
   ip6tables --wait "$XTABLES_WAIT_SECONDS" -L OUTPUT -n -v --line-numbers
 else
