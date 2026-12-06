@@ -119,8 +119,8 @@ cleanup() {
 
 main() {
   require_root
-  require_command_or_install nginx "sudo ./server/install.sh --nginx"
-  require_command_or_install envsubst "sudo ./server/install.sh --nginx"
+  require_command_or_install nginx "sudo ./shman.sh --install server --nginx"
+  require_command_or_install envsubst "sudo ./shman.sh --install server --nginx"
   require_commands mktemp install ln systemctl cp mv rm mkdir readlink
   parse_arguments "$@"
   validate_inputs

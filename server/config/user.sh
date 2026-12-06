@@ -19,10 +19,12 @@ require_dependencies() {
 }
 
 usage() {
+  local command="${SHMAN_USAGE:-sudo $0 --user}"
+
   cat <<EOF
 Kullanım:
-  sudo $0 --user USERNAME
-  sudo $0 --user USERNAME --system [--home PATH] [--shell PATH] [--gecos TEXT]
+  $command KULLANICI [--home DİZİN] [--shell SHELL] [--gecos AÇIKLAMA]
+  $command KULLANICI --system [--home DİZİN] [--shell SHELL] [--gecos AÇIKLAMA]
 EOF
 }
 
@@ -161,9 +163,9 @@ print_ssh_key_instructions() {
   echo "Bu kullanıcı SSH/shell erişimi alacak."
   echo "Her SSH kullanıcısına özel public key şu dosyaya kopyalanmalıdır:"
   echo "  $USER_HOME/.ssh/authorized_keys"
-  echo "Local bilgisayarda ./client/config/ssh_key.sh çalıştırılmalıdır."
+  echo "Yerel bilgisayarda ./shman.sh --config client ssh-key çalıştırılmalıdır."
   echo "İlk ssh-copy-id bağlantısında oluşturma sırasında belirlenen parola kullanılır."
-  echo "Key kopyalandıktan sonra ./server/config/ssh.sh ile parola girişi kapatılabilir."
+  echo "Key kopyalandıktan sonra sudo ./shman.sh --config server ssh ile parola girişi kapatılabilir."
 }
 
 print_completion_summary() {

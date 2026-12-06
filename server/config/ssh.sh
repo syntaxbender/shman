@@ -39,7 +39,7 @@ set_sshd_option() {
 }
 
 require_dependencies() {
-  require_command_or_install sshd "sudo ./server/install.sh --ssh"
+  require_command_or_install sshd "sudo ./shman.sh --install server --ssh"
   local commands=(
     getent id ssh-keygen systemctl install mktemp cp rm chmod chown
     awk cut ss grep sed

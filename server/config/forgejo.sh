@@ -54,9 +54,9 @@ validate_inputs() {
 }
 
 validate_dependencies() {
-  require_command_or_install forgejo "sudo ./server/install.sh --forgejo"
-  require_command_or_install nginx "sudo ./server/install.sh --nginx"
-  require_command_or_install envsubst "sudo ./server/install.sh --forgejo"
+  require_command_or_install forgejo "sudo ./shman.sh --install server --forgejo"
+  require_command_or_install nginx "sudo ./shman.sh --install server --nginx"
+  require_command_or_install envsubst "sudo ./shman.sh --install server --forgejo"
   require_commands \
     id wget openssl systemd-analyze systemctl install chown chmod mktemp rm \
     tr awk mkdir cp date basename
@@ -64,7 +64,7 @@ validate_dependencies() {
   user_require git
   user_is_system_account git || die "git kullanıcısı sistem kullanıcısı değil."
   [[ -d /var/lib/forgejo && -d /etc/forgejo ]] ||
-    die "Forgejo dizinleri bulunamadı. Önce çalıştır: sudo ./server/install.sh --forgejo"
+    die "Forgejo dizinleri bulunamadı. Önce çalıştır: sudo ./shman.sh --install server --forgejo"
 }
 
 render_app_config() {

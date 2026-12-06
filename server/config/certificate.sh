@@ -17,7 +17,7 @@ prepare_nginx_tls_files() {
 
   [[ "$WEB_SERVER" == "nginx" ]] || return 0
   [[ -f "$tls_source" && -f "$dhparam_source" ]] ||
-    die "Certbot Nginx eklentisi eksik. Önce çalıştır: sudo ./server/install.sh --certbot"
+    die "Certbot Nginx eklentisi eksik. Önce çalıştır: sudo ./shman.sh --install server --certbot"
 
   install -d -m 0755 /etc/letsencrypt
   install_config_file \
@@ -50,7 +50,7 @@ validate_inputs() {
   local domain
 
   [[ "${#INPUT_DOMAINS[@]}" -gt 0 ]] ||
-    die "Kullanım: $0 --domains example.com,www.example.com [--web-server nginx|apache]"
+    die "Kullanım: ${SHMAN_USAGE:-$0} --domains example.com,www.example.com [--web-server nginx|apache]"
   [[ "$WEB_SERVER" == nginx || "$WEB_SERVER" == apache ]] ||
     die "--web-server nginx veya apache olmalıdır."
 
@@ -111,7 +111,7 @@ request_certificate() {
 
 main() {
   require_root
-  require_command_or_install certbot "sudo ./server/install.sh --certbot"
+  require_command_or_install certbot "sudo ./shman.sh --install server --certbot"
   require_commands awk sort cut install
   parse_arguments "$@"
   validate_inputs

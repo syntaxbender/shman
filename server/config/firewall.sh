@@ -599,10 +599,10 @@ fi
 
 require_initial_dependencies() {
 # Salt okunur gösterim için gereken IPv4 araçlarını önce doğrula.
-require_command_or_install iptables "sudo ./server/install.sh --firewall"
-require_command_or_install iptables-save "sudo ./server/install.sh --firewall"
-require_command_or_install iptables-restore "sudo ./server/install.sh --firewall"
-require_command_or_install ip "sudo ./server/install.sh --firewall"
+require_command_or_install iptables "sudo ./shman.sh --install server --firewall"
+require_command_or_install iptables-save "sudo ./shman.sh --install server --firewall"
+require_command_or_install iptables-restore "sudo ./shman.sh --install server --firewall"
+require_command_or_install ip "sudo ./shman.sh --install server --firewall"
 require_command awk
 }
 
@@ -755,9 +755,9 @@ if ! check_external_ipv6_settings "$DESIRED_IPV6_DISABLED"; then
 fi
 
 if [[ -e /proc/sys/net/ipv6/conf/all/disable_ipv6 ]]; then
-  require_command_or_install ip6tables "sudo ./server/install.sh --firewall"
-  require_command_or_install ip6tables-save "sudo ./server/install.sh --firewall"
-  require_command_or_install ip6tables-restore "sudo ./server/install.sh --firewall"
+  require_command_or_install ip6tables "sudo ./shman.sh --install server --firewall"
+  require_command_or_install ip6tables-save "sudo ./shman.sh --install server --firewall"
+  require_command_or_install ip6tables-restore "sudo ./shman.sh --install server --firewall"
 
   if [[ ! -e "/proc/sys/net/ipv6/conf/$IPV6_WAN_INTERFACE/disable_ipv6" ]]; then
     echo "Seçilen WAN arayüzünün IPv6 sysctl kaydı bulunamadı: $IPV6_WAN_INTERFACE" >&2
@@ -773,7 +773,7 @@ if [[ "$PERSIST_RULES" -eq 1 ]]; then
 
   if ! packages_are_installed iptables-persistent netfilter-persistent; then
     echo "Kalıcılık paketleri kurulu değil." >&2
-    echo "Önce çalıştır: sudo ./server/install.sh --firewall" >&2
+    echo "Önce çalıştır: sudo ./shman.sh --install server --firewall" >&2
     exit 1
   fi
 

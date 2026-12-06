@@ -86,7 +86,7 @@ remove_existing_artifacts() {
 validate_dependencies() {
   require_commands gpg openssl awk cut tr chown chmod rm
   require_packages \
-    "sudo ./server/install.sh --fwknop" \
+    "sudo ./shman.sh --install server --fwknop" \
     fwknop-server fwknop-client gnupg iptables-persistent netfilter-persistent openssl
 }
 
@@ -150,7 +150,7 @@ HMAC key:
   $HMAC_FILE
 
 Sonraki adım client tarafında:
-  ./client/config/fwknop_exchange.sh
+  ./shman.sh --config client fwknop-exchange
 
 Client exchange sırasında aynı profile adını kullan.
 Server finalize adımında interface ve SPA port bilgisi istenecek.

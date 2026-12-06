@@ -103,8 +103,8 @@ cleanup() {
 
 main() {
   require_root
-  require_command_or_install npm "sudo ./server/install.sh --node"
-  require_command_or_install envsubst "sudo ./server/install.sh --node"
+  require_command_or_install npm "sudo ./shman.sh --install server --node"
+  require_command_or_install envsubst "sudo ./shman.sh --install server --node"
   require_commands getent cut mktemp systemd-analyze install systemctl rm
   parse_arguments "$@"
   validate_inputs

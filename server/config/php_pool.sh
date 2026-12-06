@@ -24,7 +24,7 @@ read_target_user() {
 
 collect_php_versions() {
   [[ -d /etc/php ]] ||
-    die "/etc/php dizini bulunamadı. Önce çalıştır: sudo ./server/install.sh --php"
+    die "/etc/php dizini bulunamadı. Önce çalıştır: sudo ./shman.sh --install server --php"
 
   mapfile -t PHP_VERSIONS < <(ls /etc/php/ | grep -E '^[0-9]+\.[0-9]+$')
   [[ "${#PHP_VERSIONS[@]}" -gt 0 ]] || die "Hiçbir PHP sürümü bulunamadı."

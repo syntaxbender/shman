@@ -32,7 +32,7 @@ load_target_user() {
 validate_dependencies() {
   require_commands id getent cut install runuser git cp grep usermod zsh mktemp rm stat
   require_packages \
-    "sudo ./server/install.sh --zsh" \
+    "sudo ./shman.sh --install server --zsh" \
     zsh git fzf zsh-autosuggestions zsh-syntax-highlighting
 }
 

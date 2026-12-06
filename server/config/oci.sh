@@ -37,7 +37,7 @@ disable_unit() {
 
 validate_dependencies() {
   require_commands systemctl findmnt free ps grep head mktemp install rm
-  require_packages "sudo ./server/install.sh --base" unattended-upgrades
+  require_packages "sudo ./shman.sh --install server --base" unattended-upgrades
 }
 
 disable_unnecessary_vm_services() {

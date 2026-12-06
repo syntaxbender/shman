@@ -17,9 +17,9 @@ REMOTE_HOST=""
 SSH_PORT=""
 
 require_dependencies() {
-  require_command_or_install ssh "sudo ./client/install.sh --ssh"
-  require_command_or_install ssh-keygen "sudo ./client/install.sh --ssh"
-  require_command_or_install ssh-copy-id "sudo ./client/install.sh --ssh"
+  require_command_or_install ssh "sudo ./shman.sh --install client --ssh"
+  require_command_or_install ssh-keygen "sudo ./shman.sh --install client --ssh"
+  require_command_or_install ssh-copy-id "sudo ./shman.sh --install client --ssh"
   require_commands sudo mount findmnt id mkdir chmod
 }
 

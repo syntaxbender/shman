@@ -102,7 +102,7 @@ load_server_private_key() {
   SERVER_KEY_ID="$(gpg_secret_key_id "$ROOT_GPG_HOME" "$SERVER_GPG_EMAIL")" ||
     die "Root keyring içinde server secret key bulunamadı: $SERVER_GPG_EMAIL
 
-Önce ./server/config/fwknop_prepare.sh adımını çalıştır veya key'i root keyring'e import et."
+Önce sudo ./shman.sh --config server fwknop-prepare adımını çalıştır veya key'i root keyring'e import et."
 }
 
 load_client_public_key_id() {
@@ -213,8 +213,8 @@ restart_fwknop_server() {
 
 require_firewall_dependencies() {
   info "iptables ortamı kontrol ediliyor..."
-  require_command_or_install iptables "sudo ./server/install.sh --fwknop"
-  require_command_or_install netfilter-persistent "sudo ./server/install.sh --fwknop"
+  require_command_or_install iptables "sudo ./shman.sh --install server --fwknop"
+  require_command_or_install netfilter-persistent "sudo ./shman.sh --install server --fwknop"
   require_commands iptables-save iptables-restore
   if ipv6_firewall_available; then
     require_commands ip6tables ip6tables-save ip6tables-restore
@@ -222,7 +222,7 @@ require_firewall_dependencies() {
 }
 
 validate_dependencies() {
-  require_command_or_install fwknopd "sudo ./server/install.sh --fwknop"
+  require_command_or_install fwknopd "sudo ./shman.sh --install server --fwknop"
   require_commands gpg systemctl awk cut grep tr paste mkdir rmdir chmod mktemp cp install rm mv
 }
 
@@ -245,7 +245,7 @@ verify_wan_jump() {
   done <<<"$rules"
 
   [[ -n "$wan_interface" ]] ||
-    die "$command için $NETFILTER_WAN_CHAIN yönlendirmesi bulunamadı. Önce güncel firewall.sh çalıştırılmalı."
+    die "$command için $NETFILTER_WAN_CHAIN yönlendirmesi bulunamadı. Önce sudo ./shman.sh --config server firewall çalıştırılmalı."
   [[ -z "$interface" || "$interface" == "$wan_interface" ]] ||
     die "Seçilen $interface arayüzü, $command WAN yönlendirmesindeki $wan_interface ile uyuşmuyor."
   # IPv6 may use a different WAN interface than IPv4.
@@ -293,7 +293,7 @@ inspect_wan_chain() {
     fi
     (( !drop )) || die "$command $NETFILTER_WAN_CHAIN son DROP kuralından sonra başka bir kural var."
     role="$(netfilter_wan_rule_role "$line")" ||
-      die "$command $NETFILTER_WAN_CHAIN içinde yönetilmeyen kural var. Önce güncel firewall.sh çalıştırılmalı."
+      die "$command $NETFILTER_WAN_CHAIN içinde yönetilmeyen kural var. Önce sudo ./shman.sh --config server firewall çalıştırılmalı."
     match="${line#-A "$NETFILTER_WAN_CHAIN" }"
     match="${match%%-m comment --comment *}"
     match="${match% }"
@@ -331,7 +331,7 @@ inspect_wan_chain() {
     esac
   done <<<"$rules"
 
-  (( drop )) || die "$command $interface için WAN DROP kuralı bulunamadı. Önce güncel firewall.sh çalıştırılmalı."
+  (( drop )) || die "$command $interface için WAN DROP kuralı bulunamadı. Önce sudo ./shman.sh --config server firewall çalıştırılmalı."
   if [[ "$command" == iptables ]]; then
     (( established && spa )) ||
       die "$interface üzerinde mevcut bağlantı veya UDP/$SPA_PORT SPA izni bulunamadı."

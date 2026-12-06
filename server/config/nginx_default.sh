@@ -92,10 +92,10 @@ cleanup() {
 
 main() {
   require_root
-  require_command_or_install nginx "sudo ./server/install.sh --nginx"
-  require_command_or_install curl "sudo ./server/install.sh --nginx"
-  require_command_or_install wget "sudo ./server/install.sh --nginx"
-  require_command_or_install openssl "sudo ./server/install.sh --nginx"
+  require_command_or_install nginx "sudo ./shman.sh --install server --nginx"
+  require_command_or_install curl "sudo ./shman.sh --install server --nginx"
+  require_command_or_install wget "sudo ./shman.sh --install server --nginx"
+  require_command_or_install openssl "sudo ./shman.sh --install server --nginx"
   require_commands mktemp install chmod systemctl ln cp mv rm mkdir readlink
   detect_server_ip
   prepare_web_assets

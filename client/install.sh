@@ -12,7 +12,7 @@ INSTALL_FWKNOP=0
 
 usage() {
   cat <<EOF
-Kullanım: sudo $0 SEÇENEK...
+Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
 
   --ssh      OpenSSH client araçları
   --fwknop   FWKnop client, GnuPG ve OpenSSH client
@@ -60,9 +60,9 @@ install_packages() {
 }
 
 main() {
+  parse_arguments "$@"
   require_root
   require_command apt-get
-  parse_arguments "$@"
   install_packages
   echo "Client araçları kuruldu."
 }

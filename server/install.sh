@@ -51,7 +51,7 @@ log() {
 
 usage() {
   cat <<EOF
-Kullanım: sudo $0 SEÇENEK...
+Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
 
   --base             Temel sunucu araçları
   --node             Node.js 20.x
@@ -417,9 +417,9 @@ install_ssh() {
 }
 
 main() {
+  parse_arguments "$@"
   require_root
   require_commands apt-get date needrestart
-  parse_arguments "$@"
   collect_mysql_password
   apt_update
   install_base

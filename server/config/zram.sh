@@ -23,10 +23,10 @@ validate_dependencies() {
     uname modinfo modprobe systemctl swapon awk grep zramctl sysctl \
     update-initramfs lsinitramfs mktemp install rm
 
-  require_packages "sudo ./server/install.sh --zram" systemd-zram-generator
+  require_packages "sudo ./shman.sh --install server --zram" systemd-zram-generator
 
   modinfo zram &>/dev/null ||
-    die "zram kernel modülü bulunamadı. Önce çalıştır: sudo ./server/install.sh --zram"
+    die "zram kernel modülü bulunamadı. Önce çalıştır: sudo ./shman.sh --install server --zram"
 }
 
 configure_zram_generator() {

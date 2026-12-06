@@ -101,10 +101,10 @@ confirm_profile_replacement() {
 }
 
 validate_dependencies() {
-  require_command_or_install fwknop "sudo ./client/install.sh --fwknop"
-  require_command_or_install gpg "sudo ./client/install.sh --fwknop"
-  require_command_or_install ssh "sudo ./client/install.sh --fwknop"
-  require_command_or_install scp "sudo ./client/install.sh --fwknop"
+  require_command_or_install fwknop "sudo ./shman.sh --install client --fwknop"
+  require_command_or_install gpg "sudo ./shman.sh --install client --fwknop"
+  require_command_or_install ssh "sudo ./shman.sh --install client --fwknop"
+  require_command_or_install scp "sudo ./shman.sh --install client --fwknop"
   require_commands awk grep mktemp chmod mv rm mkdir tr install cp
 }
 
@@ -252,7 +252,7 @@ Client public key server'a gönderildi:
   $CLIENT_PUB_REMOTE
 
 Sonraki adım server tarafında:
-  sudo ./server/config/fwknop_finalize.sh
+  sudo ./shman.sh --config server fwknop-finalize
 
 Finalize sırasında aynı profile adını ve SPA portunu gir.
 

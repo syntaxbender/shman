@@ -23,7 +23,7 @@ parse_arguments() {
     esac
   done
 
-  [[ -n "$SWAP_SIZE" ]] || die "Kullanım: $0 --size 1536"
+  [[ -n "$SWAP_SIZE" ]] || die "Kullanım: ${SHMAN_USAGE:-$0} --size 1536"
   [[ "$SWAP_SIZE" =~ ^[0-9]+$ ]] && ((10#$SWAP_SIZE > 0)) ||
     die "Swap boyutu pozitif bir tam sayı olmalıdır."
 }
