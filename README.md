@@ -1,20 +1,135 @@
 # shman
-Easy cli shared hosting manager on ubuntu/debian derivates
 
-## SSH hardening
+Ubuntu/Debian tabanlı sunucular için Bash kurulum ve yapılandırma araçları.
+Komutları repo kökünden `./shman.sh` ile çalıştır. `server` hedefi sunucuda,
+`client` hedefi yerel bilgisayarda kullanılır.
 
-`ssh_setup.sh`, `ubuntu` kullanıcısının mevcut `authorized_keys` kayıtlarını
-parmak izi ve yorumlarıyla doğrulatır; seçilen portta yalnız public-key SSH
-erişimini etkinleştirir ve root/parola/keyboard-interactive girişlerini kapatır.
-Yönetilen dosyada bulunan direktifleri günceller, eksik direktifleri sona ekler
-ve yeni seçilen portun başka bir servis tarafından kullanılmadığını kontrol eder.
+## Komutlar ve yardım
 
 ```bash
-sudo ./ssh_setup.sh
+./shman.sh --help
+./shman.sh --install server --help
+./shman.sh --install client --help
+./shman.sh --user --help
+./shman.sh --config server --help
+./shman.sh --config client --help
+./shman.sh --config server swap --help
 ```
 
-Script, yeni yapılandırmayı `sshd -t` ile doğruladıktan sonra SSH servisini
-yeniden yükler. Firewall kuralları ayrıca yönetilir; `iptables_setup.sh`
-çalıştırılırken aynı SSH portu seçilmelidir. Aktif bir WAN firewall varsa yeni
-port önce firewall'da açılmalı ve mevcut oturum yeni bağlantı denenene kadar
-kapatılmamalıdır.
+Yardım komutları `sudo` gerektirmez. Kurulum, kullanıcı oluşturma ve sunucu
+yapılandırma komutlarını `sudo` ile çalıştır. İstemci yapılandırmasını yerel
+kullanıcıyla çalıştır.
+
+## Kurulum
+
+[Sunucu installer’ı](server/install.sh) Bash, APT ve `needrestart` gerektirir.
+`needrestart` eksikse önce `sudo apt-get update` ve `sudo apt-get install needrestart` çalıştır.
+İhtiyaç duyduğun kurulum seçeneklerini birlikte verebilirsin.
+
+```bash
+# Sunucuda örnek paket seçimi
+sudo ./shman.sh --install server --base --ssh --firewall
+
+# Yerel bilgisayarda SSH ve FWKnop araçları
+sudo ./shman.sh --install client --ssh --fwknop
+```
+
+Sunucu seçenekleri `--base`, `--ssh`, `--firewall`, `--fwknop`, `--node` (20.x),
+`--postgresql` (17), `--mysql`, `--php`, `--podman`, `--nginx`, `--apache`,
+`--certbot`, `--forgejo`, `--zram` ve `--zsh`. Her installer’da `--all` ilgili
+paket seçeneklerinin tamamını seçer. Servis yapılandırmaları ayrıca çalıştırılır.
+
+## Önerilen kurulum sırası
+
+1. Temel paketleri ve kullanacağın servislerin paketlerini kur.
+2. Kullanıcıyı ve SSH anahtarını hazırla. Anahtarla giriş yapabildiğini doğrula.
+3. SSH ve firewall ayarlarını uygula. Port değiştiriyorsan geçiş boyunca mevcut
+   erişimini koru ve yeni portu ayrı bir terminalden dene.
+4. İhtiyacın olan servisleri yapılandır. FWKnop kullanacaksan SSH erişimini
+   onunla sınırlandırmayı son adımda yap.
+
+## SSH ve kullanıcı kurulumu
+
+1. Yeni bir hesap gerekiyorsa sunucuda `sudo ./shman.sh --user deploy`
+   çalıştır. SSH/shell erişimi seçilirse yeni hesap için parola belirlenir.
+2. Kullanıcının public key’ini sunucuya ekle. Yeni anahtar üretmek için yerel
+   bilgisayarda `./shman.sh --config client ssh-key` çalıştırılabilir.
+   Script Ed25519 private key’i `noswap` özellikli tmpfs üzerinde tutar ve
+   `ssh-copy-id` ile public key’i uzak hesaba kopyalar. Bunun için çalışan bir
+   SSH erişimi gerekir. Private key, istemci yeniden başlatıldığında veya
+   tmpfs kaldırıldığında kaybolur.
+3. Sunucuda `sudo ./shman.sh --config server ssh` çalıştır. Virgülle ayrılmış kullanıcı
+   listesini ve portu gir. Varsayılan kullanıcı `ubuntu`. Script her kullanıcının
+   `authorized_keys` kaydını parmak izi ve yorumuyla doğrulatır, portu kontrol
+   eder ve yapılandırmayı `sshd -t` ile sınar. Yalnız public key ile girişe izin
+   verir, root, parola ve klavye etkileşimli girişi kapatır, PAM’i açık tutar.
+
+Port değişiyorsa, yeni portu firewall’da aç ve mevcut SSH oturumunu kapatmadan
+önce ikinci bir terminalden bağlantıyı dene.
+
+## Firewall ve FWKnop
+
+[firewall.sh](server/config/firewall.sh), seçilen WAN arayüzlerinden gelen trafiği
+`INPUT` üzerinden `SHMAN_WAN_IN` zincirine yönlendirir. IPv4 ve IPv6 kuralları
+kendi tablolarında tutulur. WAN servis izinleri ve son `DROP` kuralı bu zincirdedir.
+Script diğer arayüzlerin `INPUT` kurallarını korur, `FORWARD` ve `OUTPUT` için
+ayrı onay ister. IPv6 açma veya kapatma seçimi, seçilen IPv6 WAN arayüzüne
+uygulanır. Kalıcılık seçimi yeniden başlatma davranışını belirler.
+
+FWKnop, geçerli bir SPA (Single Packet Authorization) isteğinden sonra kaynak
+IPv4 adresine geçici SSH izni verir. Kurulum sırası şöyle:
+
+1. Sunucuda `sudo ./shman.sh --install server --fwknop`, istemcide
+   `sudo ./shman.sh --install client --fwknop` çalıştır. Sunucu seçeneği firewall
+   kalıcılık bağımlılıklarını da kurar.
+2. Sunucuda `sudo ./shman.sh --config server firewall` çalıştır. WAN arayüzünü seç,
+   FWKnop UDP portuna (örneğin `62201`) izin ver ve anahtar alışverişi için
+   gereken mevcut SSH erişimini açık tut.
+3. Sunucuda `sudo ./shman.sh --config server fwknop-prepare` çalıştır. Script sunucu
+   GPG anahtarını üretir, public key ile HMAC anahtarını seçilen kullanıcının
+   home dizinine yazar. UFW kuruluysa kapatmayı dener.
+4. İstemcide `./shman.sh --config client fwknop-exchange` çalıştır. Aynı profil adını
+   ve sunucu kullanıcısını gir. SPA UDP portu ve korunacak SSH portu sunucudaki
+   seçimlerle aynı olmalı. SSH/SCP üzerinden anahtar alışverişi yapılır ve
+   profil `~/.fwknoprc` dosyasına yazılır.
+5. Sunucuda `sudo ./shman.sh --config server fwknop-finalize` çalıştır. Aynı profil,
+   sunucu kullanıcısı, IPv4 WAN arayüzü, SPA portu ve SSH portunu seç.
+   Finalize önce WAN yönlendirmesini ve SPA iznini doğrular. Servis çalışınca
+   onayla yalnızca Shman’ın kalıcı WAN SSH izinlerini IPv4 ve IPv6’da kaldırır.
+   Geçici IPv4 izni `SHMAN_WAN_IN` zincirine eklenir. Varsayılan süre 60
+   saniyedir ve izin diske kaydedilmez.
+   Finalize, kalan IPv4 ve kullanılabiliyorsa IPv6 kurallarını kalıcılaştırır.
+
+Zincirleri sunucuda, yeni bağlantıyı istemcide kontrol et.
+
+```bash
+# Sunucu
+sudo iptables -S INPUT
+sudo iptables -S SHMAN_WAN_IN
+
+# İstemci — değerleri kendi profilinle değiştir
+fwknop -n my-profile -vv
+ssh -4 -p 22 deploy@server.example.com
+```
+
+Eski bir firewall kurulumunu güncelliyorsan önce güncel `firewall.sh`, sonra
+finalize çalıştır. Firewall scriptini daha sonra yeniden çalıştırırken WAN
+SSH iznini yeniden açmayı seçersen FWKnop dışından SSH erişimi tekrar açılır.
+
+## Diğer yapılandırmalar
+
+Tablodaki özellikleri `sudo ./shman.sh --config server ÖZELLİK` ile çalıştır.
+Seçenekleri görmek için komutun sonuna `--help` ekle.
+
+| Özellik | Komut adı | Ne yapar? |
+| --- | --- | --- |
+| PHP-FPM | [`php-pool`](server/config/php_pool.sh) | Kullanıcıya özel pool ve Unix socket oluşturur, config’i doğrular ve servisi yeniden yükler. |
+| Node.js | [`node-service`](server/config/node_service.sh) | Bir npm komutu için systemd unit’i kurar. Servisi başlatma ve etkinleştirme ayrı adımlardır. |
+| Nginx reverse proxy | [`nginx-site`](server/config/nginx_site.sh) | Domain ve upstream adresinden vhost oluşturur. TLS, WebSocket ve `www` yönlendirmesi seçenekleri var. |
+| Nginx varsayılan site | [`nginx-default`](server/config/nginx_default.sh) | Varsayılan siteyi ve fallback TLS sertifikasını hazırlar. |
+| TLS sertifikası | [`certificate`](server/config/certificate.sh) | Certbot ile Nginx veya Apache eklentisini kullanarak sertifika alır veya yeniler. |
+| Forgejo | [`forgejo`](server/config/forgejo.sh) | SQLite ile uygulama ayarını, systemd servisini ve Nginx reverse proxy’yi hazırlar. |
+| Disk swap | [`swap`](server/config/swap.sh) | `--size` ile verilen MB boyutunda `/swapfile` oluşturur ve `/etc/fstab` kaydını ekler. |
+| ZRAM | [`zram`](server/config/zram.sh) | Sıkıştırılmış RAM swap’ini, initramfs modül listesini ve swappiness değerini ayarlar. |
+| Zsh | [`zsh`](server/config/zsh.sh) | Powerlevel10k, `.zshrc` ve varsayılan kullanıcı shell’ini yapılandırır. |
+| OCI / VM | [`oci`](server/config/oci.sh) | VM servislerini, otomatik APT güncellemelerini ve Snap başlatma biçimini düzenler. |
