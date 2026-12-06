@@ -21,6 +21,7 @@ INSTALL_PODMAN=0
 INSTALL_PHP=0
 INSTALL_NODE=0
 INSTALL_FORGEJO=0
+INSTALL_EMAILWIZ=0
 INSTALL_FIREWALL=0
 INSTALL_FWKNOP=0
 INSTALL_ZRAM=0
@@ -63,12 +64,13 @@ Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
   --apache           Apache
   --certbot          Certbot ve Nginx/Apache eklentileri
   --forgejo          Forgejo binary, kullanıcı ve dizinleri
+  --emailwiz         Emailwiz posta sunucusu kurulumu ve yapılandırması
   --firewall         iptables kalıcılık paketleri
   --fwknop           FWKnop server ve firewall bağımlılıkları
   --zram             ZRAM generator ve kernel modülü
   --zsh              ZSH ortamı paketleri
   --ssh              OpenSSH server
-  --all              Tüm kurulumlar
+  --all              Emailwiz hariç tüm kurulumlar
 EOF
 }
 
@@ -108,6 +110,7 @@ parse_arguments() {
       --php) INSTALL_PHP=1 ;;
       --node) INSTALL_NODE=1 ;;
       --forgejo) INSTALL_FORGEJO=1 ;;
+      --emailwiz) INSTALL_EMAILWIZ=1 ;;
       --firewall) INSTALL_FIREWALL=1 ;;
       --fwknop) INSTALL_FWKNOP=1 ;;
       --zram) INSTALL_ZRAM=1 ;;
@@ -314,6 +317,29 @@ install_forgejo() {
   log "Forgejo kuruldu; uygulama yapılandırması yazılmadı." "success"
 }
 
+install_emailwiz() (
+  [[ "$INSTALL_EMAILWIZ" -eq 1 ]] || return 0
+
+  local checkout
+  local repository="https://github.com/syntaxbender/emailwiz.git"
+
+  [[ -s /etc/mailname ]] ||
+    die "Emailwiz için ilk posta alan adını /etc/mailname dosyasına yaz."
+
+  apt_install git ca-certificates
+  checkout="$(mktemp -d /tmp/shman-emailwiz.XXXXXX)"
+  trap 'rm -rf -- "$checkout"' EXIT
+
+  log "Emailwiz deposu klonlanıyor."
+  git clone --depth 1 -- "$repository" "$checkout" ||
+    die "Emailwiz deposu klonlanamadı."
+
+  cd -- "$checkout"
+  log "Emailwiz kuruluyor ($(git rev-parse --short HEAD))."
+  sh ./emailwiz.sh || die "Emailwiz kurulumu başarısız oldu."
+  log "Emailwiz kuruldu. Posta yönetimi için emailwizctl kullan." "success"
+)
+
 install_firewall_packages_safely() {
   local rules_v4_backup=""
   local rules_v6_backup=""
@@ -437,6 +463,7 @@ main() {
   install_zram
   install_zsh
   install_ssh
+  install_emailwiz
 }
 
 main "$@"
