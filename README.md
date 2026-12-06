@@ -91,10 +91,16 @@ Port değişiyorsa, yeni portu firewall’da aç ve mevcut SSH oturumunu kapatma
 öncelik verir ve doğrudan bu dosyaya yazar. KeePassXC arayüzü açık kalabilir.
 İşlem sırasında aynı veritabanını arayüzden düzenleme.
 
+Yeni kaydın SSH Agent ayarı da hazırlanır. KeePassXC’de SSH Agent
+entegrasyonu açıksa anahtar veritabanı açıldığında yüklenir, kilitlendiğinde
+agent’tan kaldırılır. Parolalı SSH anahtarlarında script, kayda eklemek için
+anahtar parolasını ayrıca sorar.
+
 CLI veya veritabanı bulunamazsa KeePassXC adımı atlanır. KeePassXC hataları
 terminalde gösterilir ve public key sunucuya kopyalanır. KeePassXC adımları
-sırayla ilerler. Önce kayıt oluşturulur, ardından private key ve public
-key eklenir. Bir adım hata verirse sonraki KeePassXC adımları atlanır.
+sırayla ilerler. Önce kayıt oluşturulur, ardından private key, public
+key ve SSH Agent ayarı eklenir. Bir adım hata verirse sonraki KeePassXC
+adımları atlanır.
 Başarılı kayıt ve ekler veritabanında kalır. Yeniden başlatma veya unmount,
 tmpfs üzerindeki anahtarları siler.
 

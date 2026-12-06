@@ -151,14 +151,23 @@ save_key_to_keepass() (
   local database="$1"
   local entry="SSH $KEY_NAME"
   local db_password key_file lock_fd
+  local key_passphrase=""
 
   printf 'KeePassXC veritabanı: %s\n' "$database"
-  export -n db_password
+  export -n db_password key_passphrase
   if ! IFS= read -rsp "KeePassXC ana parolası: " db_password; then
     warn "KeePassXC ana parolası okunamadı."
     return 1
   fi
   printf '\n'
+
+  if ! ssh-keygen -y -P '' -f "$PRIVATE_KEY" >/dev/null 2>&1; then
+    if ! IFS= read -rsp "SSH anahtarına verdiğin parolayı KeePassXC için tekrar gir: " key_passphrase ||
+      [[ -z "$key_passphrase" ]]; then
+      warn "Otomatik yükleme için SSH anahtar parolasını KeePassXC kaydına girmen gerekir."
+    fi
+    printf '\n'
+  fi
 
   # Coordinate Shman invocations that write to the same database directory.
   if ! { exec {lock_fd}<"${database%/*}/" && flock -n "$lock_fd"; }; then
@@ -166,7 +175,7 @@ save_key_to_keepass() (
     return 1
   fi
 
-  if ! builtin printf '%s\n' "$db_password" | keepassxc-cli add --quiet \
+  if ! builtin printf '%s\n' "$db_password" "$key_passphrase" | keepassxc-cli add --quiet --password-prompt \
     --username "$REMOTE_USER" --url "ssh://$REMOTE_HOST:$SSH_PORT" "$database" "$entry"; then
     warn "KeePassXC kaydı oluşturulamadı. Dosya ekleme adımı atlandı."
     return 1
@@ -181,6 +190,25 @@ save_key_to_keepass() (
     fi
     info "KeePassXC dosya eki eklendi: ${key_file##*/}"
   done
+
+  # KeePassXC stores per-entry SSH Agent settings as an XML attachment.
+  if builtin printf '%s\n' "$db_password" | keepassxc-cli attachment-import --quiet \
+    "$database" "$entry" KeeAgent.settings <(cat <<EOF
+<EntrySettings>
+  <AllowUseOfSshKey>true</AllowUseOfSshKey>
+  <AddAtDatabaseOpen>true</AddAtDatabaseOpen>
+  <RemoveAtDatabaseClose>true</RemoveAtDatabaseClose>
+  <Location>
+    <SelectedType>attachment</SelectedType>
+    <AttachmentName>${PRIVATE_KEY##*/}</AttachmentName>
+  </Location>
+</EntrySettings>
+EOF
+  ); then
+    info "KeePassXC SSH Agent ayarı kaydedildi."
+  else
+    warn "Anahtarlar KeePassXC'ye kaydedildi. SSH Agent ayarı eklenemedi."
+  fi
 )
 
 copy_public_key() {
