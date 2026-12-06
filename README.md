@@ -71,10 +71,9 @@ Shman WAN firewall’u aktifse kullanacağın posta portlarını da
    çalıştır. SSH/shell erişimi seçilirse yeni hesap için parola belirlenir.
 2. Kullanıcının public key’ini sunucuya ekle. Yeni anahtar üretmek için yerel
    bilgisayarda `./shman.sh --config client ssh-key` çalıştırılabilir.
-   Script Ed25519 private key’i `noswap` özellikli tmpfs üzerinde tutar ve
+   Script Ed25519 anahtarlarını `noswap` özellikli tmpfs üzerinde üretir ve
    `ssh-copy-id` ile public key’i uzak hesaba kopyalar. Bunun için çalışan bir
-   SSH erişimi gerekir. Private key, istemci yeniden başlatıldığında veya
-   tmpfs kaldırıldığında kaybolur.
+   SSH erişimi gerekir.
 3. Sunucuda `sudo ./shman.sh --config server ssh` çalıştır. Virgülle ayrılmış kullanıcı
    listesini ve portu gir. Varsayılan kullanıcı `ubuntu`. Script her kullanıcının
    `authorized_keys` kaydını parmak izi ve yorumuyla doğrulatır, portu kontrol
@@ -83,6 +82,21 @@ Shman WAN firewall’u aktifse kullanacağın posta portlarını da
 
 Port değişiyorsa, yeni portu firewall’da aç ve mevcut SSH oturumunu kapatmadan
 önce ikinci bir terminalden bağlantıyı dene.
+
+### SSH anahtarını KeePassXC’de saklama
+
+`keepassxc-cli` kuruluysa ve açılmış veritabanları arasında mevcut bir
+`.kdbx` dosyası varsa script ana parolayı sorar. Anahtar çiftini
+`SSH <anahtar-adı>` kaydına dosya eki olarak ekler. Son aktif veritabanına
+öncelik verir ve doğrudan bu dosyaya yazar. KeePassXC arayüzü açık kalabilir.
+İşlem sırasında aynı veritabanını arayüzden düzenleme.
+
+CLI veya veritabanı bulunamazsa KeePassXC adımı atlanır. KeePassXC hataları
+terminalde gösterilir ve public key sunucuya kopyalanır. KeePassXC adımları
+sırayla ilerler. Önce kayıt oluşturulur, ardından private key ve public
+key eklenir. Bir adım hata verirse sonraki KeePassXC adımları atlanır.
+Başarılı kayıt ve ekler veritabanında kalır. Yeniden başlatma veya unmount,
+tmpfs üzerindeki anahtarları siler.
 
 ## Firewall ve FWKnop
 

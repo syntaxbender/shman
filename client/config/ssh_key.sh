@@ -28,6 +28,39 @@ harden_process_environment() {
   ulimit -c 0 || die "Core dump limiti kapatılamadı."
 }
 
+find_keepass_database() {
+  command -v keepassxc-cli >/dev/null 2>&1 || return 0
+
+  local setting config value item
+  local list_item='^[[:blank:]]*("([^"\\]|\\.)*"|[^,"]+)[[:blank:]]*(,|$)'
+  local -a configs=(
+    "${KPXC_CONFIG_LOCAL:-${XDG_STATE_HOME:-$HOME/.local/state}/keepassxc/keepassxc.ini}"
+    "${KPXC_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/keepassxc/keepassxc.ini}"
+    "${XDG_CACHE_HOME:-$HOME/.cache}/keepassxc/keepassxc.ini"
+  )
+
+  for setting in LastActiveDatabase LastOpenedDatabases LastDatabases; do
+    for config in "${configs[@]}"; do
+      [[ -r "$config" && -f "$config" ]] || continue
+      while IFS= read -r value; do
+        value="${value%$'\r'}"
+        while [[ "$value" =~ $list_item ]]; do
+          item="${BASH_REMATCH[1]}"
+          value="${value:${#BASH_REMATCH[0]}}"
+          item="${item%"${item##*[![:blank:]]}"}"
+          item="${item#\"}"
+          item="${item%\"}"
+          item="${item//\\\"/\"}"
+          item="${item//\\\\/\\}"
+          [[ "$item" == /* && "${item,,}" == *.kdbx && -f "$item" ]] || continue
+          realpath -e -- "$item" && return 0
+        done
+      done < <(sed -n "s/^$setting=//p" "$config")
+    done
+  done
+  return 0
+}
+
 read_key_name() {
   while true; do
     read -rp "SSH anahtar adı: " KEY_NAME
@@ -108,10 +141,47 @@ generate_ssh_key() {
   echo "Ed25519 anahtarı oluşturuluyor: $PRIVATE_KEY"
   echo "ssh-keygen parola sorarsa isteğe bağlı bir key parolası girebilirsin."
 
-  ssh-keygen -t ed25519 -a 100 -C "$KEY_NAME" -f "$PRIVATE_KEY"
-  chmod 0400 "$PRIVATE_KEY"
+  ssh-keygen -t ed25519 -a 100 -C "$KEY_NAME" -f "$PRIVATE_KEY" || return 1
+  chmod 0400 "$PRIVATE_KEY" || return 1
   chmod 0644 "$PUBLIC_KEY"
 }
+
+save_key_to_keepass() (
+  set +x
+  local database="$1"
+  local entry="SSH $KEY_NAME"
+  local db_password key_file lock_fd
+
+  printf 'KeePassXC veritabanı: %s\n' "$database"
+  export -n db_password
+  if ! IFS= read -rsp "KeePassXC ana parolası: " db_password; then
+    warn "KeePassXC ana parolası okunamadı."
+    return 1
+  fi
+  printf '\n'
+
+  # Coordinate Shman invocations that write to the same database directory.
+  if ! { exec {lock_fd}<"${database%/*}/" && flock -n "$lock_fd"; }; then
+    warn "KeePassXC kayıt kilidi alınamadı."
+    return 1
+  fi
+
+  if ! builtin printf '%s\n' "$db_password" | keepassxc-cli add --quiet \
+    --username "$REMOTE_USER" --url "ssh://$REMOTE_HOST:$SSH_PORT" "$database" "$entry"; then
+    warn "KeePassXC kaydı oluşturulamadı. Dosya ekleme adımı atlandı."
+    return 1
+  fi
+  info "KeePassXC kaydı oluşturuldu: $entry"
+
+  for key_file in "$PRIVATE_KEY" "$PUBLIC_KEY"; do
+    if ! builtin printf '%s\n' "$db_password" | keepassxc-cli attachment-import --quiet \
+      "$database" "$entry" "${key_file##*/}" "$key_file"; then
+      warn "KeePassXC dosya eki eklenemedi: ${key_file##*/}"
+      return 1
+    fi
+    info "KeePassXC dosya eki eklendi: ${key_file##*/}"
+  done
+)
 
 copy_public_key() {
   echo
@@ -122,7 +192,7 @@ copy_public_key() {
     -o "UserKnownHostsFile=$KEY_DIR/known_hosts" \
     -i "$PUBLIC_KEY" -p "$SSH_PORT" \
     "$REMOTE_USER@$REMOTE_HOST"; then
-    echo "Anahtar dosyaları tmpfs üzerinde korunuyor." >&2
+    echo "Anahtar dosyaları tmpfs üzerinde duruyor." >&2
     echo "Tekrar denemek için:" >&2
     echo "  HOME=$RAM_HOME ssh-copy-id -o UserKnownHostsFile=$KEY_DIR/known_hosts -i $PUBLIC_KEY -p $SSH_PORT $REMOTE_USER@$REMOTE_HOST" >&2
     die "Public key kopyalanamadı. Hedef kullanıcının SSH erişimini kontrol et."
@@ -130,6 +200,8 @@ copy_public_key() {
 }
 
 print_completion_summary() {
+  local keepass_database="$1"
+
   echo
   echo "SSH anahtarı oluşturuldu ve kopyalandı:"
   echo "  Private key : $PRIVATE_KEY"
@@ -138,18 +210,26 @@ print_completion_summary() {
   echo "  Uzak hesap  : $REMOTE_USER@$REMOTE_HOST"
   echo "  SSH portu   : $SSH_PORT"
   echo "  Depolama    : tmpfs (noswap)"
+  if [[ -n "$keepass_database" ]]; then
+    echo "  KeePassXC   : $keepass_database"
+    echo "  Kayıt adı   : SSH $KEY_NAME"
+  fi
   echo
-  echo "UYARI: Bilgisayar yeniden başlatılırsa veya $KEY_DIR unmount edilirse"
-  echo "private key kalıcı olarak kaybolur. Mount otomatik kaldırılmamıştır."
+  echo "Yeniden başlatma veya unmount sonrası RAM'deki dosyalar silinir."
+  if [[ -z "$keepass_database" ]]; then
+    echo "Anahtar çiftinin KeePassXC kaydı tamamlanmadı."
+  fi
   echo
   echo "Bağlantı testi:"
   echo "  ssh -o UserKnownHostsFile=$KEY_DIR/known_hosts -i $PRIVATE_KEY -p $SSH_PORT $REMOTE_USER@$REMOTE_HOST"
   echo
-  echo "Anahtarı yok etmek için:"
+  echo "RAM'deki anahtar dosyalarını kaldırmak için:"
   echo "  sudo umount $KEY_DIR"
 }
 
 main() {
+  local database saved_database=""
+
   harden_process_environment
   require_dependencies
   read_key_name
@@ -158,8 +238,12 @@ main() {
   read_remote_host
   read_port "Uzak SSH portu" 22 SSH_PORT
   generate_ssh_key
+  database="$(find_keepass_database)"
+  if [[ -n "$database" ]] && save_key_to_keepass "$database"; then
+    saved_database="$database"
+  fi
   copy_public_key
-  print_completion_summary
+  print_completion_summary "$saved_database"
 }
 
 main "$@"
