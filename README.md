@@ -36,8 +36,25 @@ sudo ./shman.sh --install client --ssh --fwknop
 
 Sunucu seçenekleri `--base`, `--ssh`, `--firewall`, `--fwknop`, `--node` (20.x),
 `--postgresql` (17), `--mysql`, `--php`, `--podman`, `--nginx`, `--apache`,
-`--certbot`, `--forgejo`, `--zram` ve `--zsh`. Her installer’da `--all` ilgili
-paket seçeneklerinin tamamını seçer. Servis yapılandırmaları ayrıca çalıştırılır.
+`--certbot`, `--forgejo`, `--zram`, `--zsh` ve `--emailwiz`. `--all` tüm standart
+kurulum seçeneklerini seçer. Emailwiz için `--emailwiz` ayrıca belirtilir.
+
+### Emailwiz posta sunucusu
+
+```bash
+sudo ./shman.sh --install server --emailwiz
+```
+
+Shman [Emailwiz deposunu](https://github.com/syntaxbender/emailwiz) geçici bir
+dizine klonlar ve kendi kurulum scriptini çalıştırır. Emailwiz, Postfix,
+Dovecot ve OpenDKIM’i kurup yapılandırır. Alan adları ve posta kutuları
+kurulumdan sonra `emailwizctl` ile yönetilir.
+
+Sunucuda Ubuntu 22.04 veya üstü gerekir. Önce `/etc/mailname` dosyasına ilk
+posta alan adını yaz ve `mail.<alan-adı>` DNS kaydını sunucuya yönlendir.
+Varsayılan Let's Encrypt HTTP-01 doğrulaması için TCP/80 erişilebilir olmalı.
+Shman WAN firewall’u aktifse kullanacağın posta portlarını da
+`sudo ./shman.sh --config server firewall` üzerinden aç.
 
 ## Önerilen kurulum sırası
 
