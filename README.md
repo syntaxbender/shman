@@ -9,6 +9,7 @@ Komutları repo kökünden `./shman.sh` ile çalıştır. `server` hedefi sunucu
 ```bash
 ./shman.sh --help
 ./shman.sh --install server --help
+./shman.sh --install server --rollout --help
 ./shman.sh --install client --help
 ./shman.sh --user --help
 ./shman.sh --config server --help
@@ -55,6 +56,24 @@ posta alan adını yaz ve `mail.<alan-adı>` DNS kaydını sunucuya yönlendir.
 Varsayılan Let's Encrypt HTTP-01 doğrulaması için TCP/80 erişilebilir olmalı.
 Shman WAN firewall’u aktifse kullanacağın posta portlarını da
 `sudo ./shman.sh --config server firewall` üzerinden aç.
+
+### Quadlet Rollout
+
+```bash
+sudo ./shman.sh --install server --rollout \
+  --domain deploy.example.com --email ops@example.com ccrstack acme-dns
+```
+
+Shman, [quadlet-rollout deposunu](https://github.com/syntaxbender/quadlet-rollout)
+geçici bir dizine klonlar ve parametreleri mevcut `install.sh` betiğine iletir.
+Varsayılan kaynak v2 commit'i `b0aebf6`. Başka bir dal, etiket veya commit için
+`--rollout` seçeneğinin hemen ardından `--rollout-ref REF` ver. Rollout'un
+`--repo` seçeneği deploy edilecek konfigürasyon reposunu seçer.
+
+Önce host paketlerini, uygulama kullanıcılarını ve firewall kurallarını Shman ile
+hazırla. Rollout kurulumu ayrı çalışır ve webhook, TLS ve rollout birimlerini
+yönetir. Kurulumdan sonra kayıtları `sudo quadlet-rollout user add` ve
+`sudo quadlet-rollout user remove` ile yönetebilirsin.
 
 ## Önerilen kurulum sırası
 

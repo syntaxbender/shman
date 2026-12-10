@@ -2,6 +2,11 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ "${1:-}" == --rollout ]]; then
+  shift
+  exec "$REPO_ROOT/server/install_rollout.sh" "$@"
+fi
+
 # shellcheck source=../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../lib/config.sh
@@ -70,7 +75,8 @@ Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
   --zram             ZRAM generator ve kernel modülü
   --zsh              ZSH ortamı paketleri
   --ssh              OpenSSH server
-  --all              Emailwiz hariç tüm kurulumlar
+  --rollout          Quadlet Rollout kurulumunu çağırır (tek başına, ilk seçenek olarak)
+  --all              Emailwiz ve Rollout hariç standart kurulumlar
 EOF
 }
 
