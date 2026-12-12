@@ -493,6 +493,7 @@ rollback_transaction() {
 TEMP_FILES=()
 TCP_PORTS=()
 UDP_PORTS=()
+DNS_ENABLED=0
 IPV4_WAN_CANDIDATES=()
 IPV6_WAN_CANDIDATES=()
 declare -A FILE_BACKUPS=()
@@ -717,12 +718,25 @@ if ask_default_no "POP3S açılsın mı? (995)"; then
 fi
 
 echo
+echo "=== YETKİLİ DNS ==="
+if ask_default_no "Yetkili DNS için TCP ve UDP 53 açılsın mı?"; then
+  [[ "$SSH_PORT" != 53 ]] || die "Yetkili DNS için TCP 53 gerekiyor. SSH için farklı bir port seç."
+  DNS_ENABLED=1
+  add_tcp_port 53 "Yetkili DNS"
+  add_udp_port 53 "Yetkili DNS"
+fi
+
+echo
 echo "=== FWKNOP ==="
 if ask_default_no "fwknop UDP portu eklensin mi?"; then
   while true; do
     read -rp "fwknop UDP port: " FWKNOP_PORT
     if is_valid_port "$FWKNOP_PORT"; then
       FWKNOP_PORT="$((10#$FWKNOP_PORT))"
+      if [[ "$DNS_ENABLED" -eq 1 && "$FWKNOP_PORT" == 53 ]]; then
+        echo "UDP 53 yetkili DNS için seçildi. FWKnop için farklı bir port gir."
+        continue
+      fi
       break
     fi
     echo "Geçerli bir port gir (1-65535)."

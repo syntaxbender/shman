@@ -37,8 +37,30 @@ sudo ./shman.sh --install client --ssh --fwknop
 
 Sunucu seçenekleri `--base`, `--ssh`, `--firewall`, `--fwknop`, `--node` (20.x),
 `--postgresql` (17), `--mysql`, `--php`, `--podman`, `--nginx`, `--apache`,
-`--certbot`, `--forgejo`, `--zram`, `--zsh` ve `--emailwiz`. `--all` tüm standart
-kurulum seçeneklerini seçer. Emailwiz için `--emailwiz` ayrıca belirtilir.
+`--certbot`, `--acme-dns-client`, `--forgejo`, `--zram`, `--zsh` ve `--emailwiz`.
+`--all` standart kurulum seçeneklerini seçer. ACME-DNS istemcisi, Emailwiz ve
+Rollout kendi seçenekleriyle kurulur.
+
+`--nginx` TCP/UDP stream modülünü kurar ve ana `stream` bloğunda
+`/etc/nginx/stream-conf.d/*.conf` dosyalarını etkinleştirir. Yetkili DNS
+sunucusu yayınlarken `sudo ./shman.sh --config server firewall` menüsünden
+TCP ve UDP 53'ü birlikte açabilirsin.
+
+### Certbot için ACME-DNS istemcisi
+
+```bash
+sudo ./shman.sh --install server --certbot --acme-dns-client
+```
+
+Certbot zaten kuruluysa yalnızca `--acme-dns-client` ver. Shman, yayın arşivini
+SHA-256 ile doğrulayıp istemciyi `/usr/local/bin/acme-dns-client` yoluna kurar.
+ACME-DNS ayağa kalktığında alan adını API adresiyle kaydet ve istemcinin verdiği
+`_acme-challenge` CNAME kaydını DNS sağlayıcına ekle. Örnekte API, sunucunun
+loopback adresinde 18081 numaralı porta bağlanmış durumda.
+
+```bash
+sudo acme-dns-client register -d mail.example.com -s http://127.0.0.1:18081
+```
 
 ### Emailwiz posta sunucusu
 
@@ -66,7 +88,7 @@ sudo ./shman.sh --install server --rollout \
 
 Shman, [quadlet-rollout deposunu](https://github.com/syntaxbender/quadlet-rollout)
 geçici bir dizine klonlar ve parametreleri mevcut `install.sh` betiğine iletir.
-Varsayılan kaynak v2 commit'i `b0aebf6`. Başka bir dal, etiket veya commit için
+Varsayılan kaynak v2 commit'i `b99045a`. Başka bir dal, etiket veya commit için
 `--rollout` seçeneğinin hemen ardından `--rollout-ref REF` ver. Rollout'un
 `--repo` seçeneği deploy edilecek konfigürasyon reposunu seçer.
 

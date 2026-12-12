@@ -6,7 +6,7 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$REPO_ROOT/lib/common.sh"
 
 repository=https://github.com/syntaxbender/quadlet-rollout.git
-ref=b0aebf672d78771d884e991d97ceaa371bb30ef5
+ref=b99045a40ed2dcf31d2c4b91e903c936db56e0f8
 
 usage() {
   cat <<'HELP'

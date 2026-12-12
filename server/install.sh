@@ -11,6 +11,8 @@ fi
 source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../lib/config.sh
 source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../lib/nginx.sh
+source "$REPO_ROOT/lib/nginx.sh"
 # shellcheck source=../lib/packages.sh
 source "$REPO_ROOT/lib/packages.sh"
 
@@ -22,6 +24,7 @@ INSTALL_MYSQL=0
 INSTALL_NGINX=0
 INSTALL_APACHE=0
 INSTALL_CERTBOT=0
+INSTALL_ACME_DNS_CLIENT=0
 INSTALL_PODMAN=0
 INSTALL_PHP=0
 INSTALL_NODE=0
@@ -65,9 +68,10 @@ Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
   --mysql            MySQL Server
   --php              PHP ve PHP-FPM
   --podman           Podman ve rootless bağımlılıkları
-  --nginx            Nginx
+  --nginx            Nginx ve TCP/UDP stream yapılandırması
   --apache           Apache
   --certbot          Certbot ve Nginx/Apache eklentileri
+  --acme-dns-client  Certbot için ACME-DNS istemcisi
   --forgejo          Forgejo binary, kullanıcı ve dizinleri
   --emailwiz         Emailwiz posta sunucusu kurulumu ve yapılandırması
   --firewall         iptables kalıcılık paketleri
@@ -76,7 +80,7 @@ Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
   --zsh              ZSH ortamı paketleri
   --ssh              OpenSSH server
   --rollout          Quadlet Rollout kurulumunu çağırır (tek başına, ilk seçenek olarak)
-  --all              Emailwiz ve Rollout hariç standart kurulumlar
+  --all              Standart kurulumlar (Emailwiz, Rollout ve ACME-DNS istemcisi hariç)
 EOF
 }
 
@@ -112,6 +116,7 @@ parse_arguments() {
       --nginx) INSTALL_NGINX=1 ;;
       --apache) INSTALL_APACHE=1 ;;
       --certbot) INSTALL_CERTBOT=1 ;;
+      --acme-dns-client) INSTALL_ACME_DNS_CLIENT=1 ;;
       --podman) INSTALL_PODMAN=1 ;;
       --php) INSTALL_PHP=1 ;;
       --node) INSTALL_NODE=1 ;;
@@ -268,9 +273,10 @@ install_nginx() {
   [[ "$INSTALL_NGINX" -eq 1 ]] || return 0
 
   log "Nginx kuruluyor."
-  apt_install nginx gettext-base curl wget openssl
+  apt_install nginx libnginx-mod-stream gettext-base curl wget openssl
+  nginx_prepare_stream
   run_needrestart
-  log "Nginx kuruldu; site yapılandırması değiştirilmedi." "success"
+  log "Nginx ve TCP/UDP stream desteği kuruldu." "success"
 }
 
 install_apache() {
@@ -290,6 +296,55 @@ install_certbot() {
   run_needrestart
   log "Certbot kuruldu." "success"
 }
+
+install_acme_dns_client() (
+  [[ "$INSTALL_ACME_DNS_CLIENT" -eq 1 ]] || return 0
+
+  local version=0.3
+  local bin_dir=/usr/local/bin
+  local arch release_arch checksum archive staging
+
+  arch="$(dpkg --print-architecture)"
+  # SHA-256 değerleri acme-dns-client v0.3 yayınının checksum dosyasından.
+  case "$arch" in
+    amd64)
+      release_arch=amd64
+      checksum=f7b1892ee9ce2eb22d9d3b5bd8d03d01e2660661d7d461da512f60cca64ae3ef
+      ;;
+    arm64)
+      release_arch=arm64
+      checksum=e07a3d698d82ef7aa5ee70c00e49117cd184290cb1788f2b34ec36c204070dd1
+      ;;
+    i386)
+      release_arch=386
+      checksum=82ce727533fd0c280b1cdcaec30ecbb0e6d8591de6cb0e7d21c56189373895be
+      ;;
+    armhf)
+      release_arch=armv6
+      checksum=b57fe1cfcebf945be3d7ba6131699932009dc90b8ef2848bd48eb4dc83527207
+      ;;
+    *) die "acme-dns-client için desteklenmeyen mimari: $arch" ;;
+  esac
+
+  log "ACME-DNS istemcisi v$version kuruluyor."
+  apt_install curl ca-certificates
+  require_commands curl mkdir mktemp sha256sum tar chmod mv rm
+  mkdir -p -- "$bin_dir"
+  staging="$(mktemp -d "$bin_dir/.shman-acme-dns-client.XXXXXX")"
+  trap 'rm -rf -- "$staging"' EXIT
+  archive="acme-dns-client_${version}_linux_${release_arch}.tar.gz"
+
+  curl -fsSL --retry 3 --output "$staging/$archive" \
+    "https://github.com/acme-dns/acme-dns-client/releases/download/v$version/$archive" ||
+    die "acme-dns-client arşivi indirilemedi."
+  printf '%s  %s\n' "$checksum" "$staging/$archive" | sha256sum --check --status ||
+    die "acme-dns-client arşivinin SHA-256 doğrulaması başarısız oldu."
+
+  tar -xOzf "$staging/$archive" -- acme-dns-client > "$staging/acme-dns-client"
+  chmod 0755 "$staging/acme-dns-client"
+  mv -fT -- "$staging/acme-dns-client" "$bin_dir/acme-dns-client"
+  log "ACME-DNS istemcisi $bin_dir/acme-dns-client yoluna kuruldu." "success"
+)
 
 install_forgejo() {
   local forgejo_version
@@ -463,6 +518,7 @@ main() {
   install_nginx
   install_apache
   install_certbot
+  install_acme_dns_client
   install_forgejo
   install_firewall
   install_fwknop
