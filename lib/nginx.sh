@@ -7,6 +7,39 @@ nginx_check_and_reload() {
   fi
 }
 
+nginx_disable_packaged_default() {
+  local enabled=/etc/nginx/sites-enabled/default
+  local target
+
+  [[ -L "$enabled" ]] || return 0
+  [[ "$(readlink -f -- "$enabled")" == /etc/nginx/sites-available/default ]] || return 0
+  target="$(readlink -- "$enabled")" || return 1
+
+  rm -- "$enabled" || return 1
+  if ! nginx_check_and_reload; then
+    ln -s -- "$target" "$enabled" || warn "Symlink geri yüklenemedi: $enabled"
+    return 1
+  fi
+}
+
+nginx_prepare_tls_files() {
+  local certbot_dir=/usr/lib/python3/dist-packages
+  local config_dir=/etc/letsencrypt
+  local backup_dir=/var/backups/shman/certbot
+  local options=options-ssl-nginx.conf
+  local dhparams=ssl-dhparams.pem
+
+  mkdir -p -- "$config_dir" || return 1
+  if [[ ! -e "$config_dir/$options" ]]; then
+    install_config_file "$certbot_dir/certbot_nginx/_internal/tls_configs/$options" \
+      "$config_dir/$options" 0644 root root "$backup_dir" || return 1
+  fi
+  if [[ ! -e "$config_dir/$dhparams" ]]; then
+    install_config_file "$certbot_dir/certbot/$dhparams" \
+      "$config_dir/$dhparams" 0644 root root "$backup_dir" || return 1
+  fi
+}
+
 nginx_prepare_stream() (
   local config=/etc/nginx/nginx.conf
   local stream_dir=/etc/nginx/stream-conf.d

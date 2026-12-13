@@ -271,9 +271,17 @@ install_podman() {
 
 install_nginx() {
   [[ "$INSTALL_NGINX" -eq 1 ]] || return 0
+  local fresh_install=0
+  if ! package_is_installed nginx-common &&
+    [[ ! -e /etc/nginx/sites-enabled/default && ! -L /etc/nginx/sites-enabled/default ]]; then
+    fresh_install=1
+  fi
 
   log "Nginx kuruluyor."
   apt_install nginx libnginx-mod-stream gettext-base curl wget openssl
+  if ((fresh_install)); then
+    nginx_disable_packaged_default || die "Nginx paketinin varsayılan sitesi devre dışı bırakılamadı."
+  fi
   nginx_prepare_stream
   run_needrestart
   log "Nginx ve TCP/UDP stream desteği kuruldu." "success"
@@ -293,6 +301,7 @@ install_certbot() {
 
   log "Certbot ve web server eklentileri kuruluyor."
   apt_install certbot python3-certbot-nginx python3-certbot-apache
+  nginx_prepare_tls_files || die "Certbot'un Nginx için sağladığı TLS dosyaları hazırlanamadı."
   run_needrestart
   log "Certbot kuruldu." "success"
 }

@@ -6,27 +6,12 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../../lib/config.sh
 source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../../lib/nginx.sh
+source "$REPO_ROOT/lib/nginx.sh"
 
 WEB_SERVER="nginx"
 INPUT_DOMAINS=()
 CERTBOT_DOMAINS=()
-
-prepare_nginx_tls_files() {
-  local tls_source="/usr/lib/python3/dist-packages/certbot_nginx/_internal/tls_configs/options-ssl-nginx.conf"
-  local dhparam_source="/usr/lib/python3/dist-packages/certbot/ssl-dhparams.pem"
-
-  [[ "$WEB_SERVER" == "nginx" ]] || return 0
-  [[ -f "$tls_source" && -f "$dhparam_source" ]] ||
-    die "Certbot Nginx eklentisi eksik. Önce çalıştır: sudo ./shman.sh --install server --certbot"
-
-  install -d -m 0755 /etc/letsencrypt
-  install_config_file \
-    "$tls_source" /etc/letsencrypt/options-ssl-nginx.conf \
-    0644 root root /var/backups/shman/certbot
-  install_config_file \
-    "$dhparam_source" /etc/letsencrypt/ssl-dhparams.pem \
-    0644 root root /var/backups/shman/certbot
-}
 
 parse_arguments() {
   while [[ $# -gt 0 ]]; do
@@ -115,7 +100,10 @@ main() {
   require_commands awk sort cut install
   parse_arguments "$@"
   validate_inputs
-  prepare_nginx_tls_files
+  if [[ "$WEB_SERVER" == nginx ]]; then
+    nginx_prepare_tls_files ||
+      die "Nginx TLS dosyaları hazırlanamadı. Certbot eklentisini kur: sudo ./shman.sh --install server --certbot"
+  fi
   collect_certificate_domains
   request_certificate
 }
