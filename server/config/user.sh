@@ -193,7 +193,7 @@ main() {
   user_prepare_home
   if [[ "$ACCOUNT_TYPE" == login ]]; then
     # Let the web server traverse the user's home to serve public_html.
-    user_add_to_group www-data "$USERNAME"
+    user_add_to_group "$USERNAME" www-data
     if user_is_login_shell "$LOGIN_SHELL"; then
       user_configure_password
     fi
