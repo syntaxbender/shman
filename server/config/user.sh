@@ -12,10 +12,15 @@ USER_HOME=""
 LOGIN_SHELL=""
 USER_GECOS=""
 ACCOUNT_TYPE="login"
+ALLOCATE_SUBIDS=0
+ENABLE_LINGER=0
 USER_CREATED=0
 
 require_dependencies() {
   require_commands useradd usermod passwd install getent id awk cut tr grep
+  if [[ "$ENABLE_LINGER" -eq 1 ]]; then
+    require_command loginctl
+  fi
 }
 
 usage() {
@@ -23,8 +28,12 @@ usage() {
 
   cat <<EOF
 Kullanım:
-  $command KULLANICI [--home DİZİN] [--shell SHELL] [--gecos AÇIKLAMA]
-  $command KULLANICI --system [--home DİZİN] [--shell SHELL] [--gecos AÇIKLAMA]
+  $command KULLANICI [--linger] [--home DİZİN] [--shell SHELL] [--gecos AÇIKLAMA]
+  $command KULLANICI --system [--subids] [--linger] [--home DİZİN] [--shell SHELL] [--gecos AÇIKLAMA]
+
+--subids, yeni sistem hesabı için /etc/subuid ve /etc/subgid aralıklarını ayırır.
+Mevcut hesapta aralıkların geçerliliğini kontrol eder ve değerlerini korur.
+--linger, oturum açılmadan systemd kullanıcı servislerinin çalışabilmesini sağlar.
 EOF
 }
 
@@ -38,6 +47,14 @@ parse_arguments() {
         ;;
       --system)
         ACCOUNT_TYPE="system"
+        shift
+        ;;
+      --subids)
+        ALLOCATE_SUBIDS=1
+        shift
+        ;;
+      --linger)
+        ENABLE_LINGER=1
         shift
         ;;
       --home)
@@ -67,6 +84,8 @@ parse_arguments() {
     usage >&2
     die "--user zorunludur."
   }
+  [[ "$ALLOCATE_SUBIDS" -eq 0 || "$ACCOUNT_TYPE" == system ]] ||
+    die "--subids yalnızca --system ile kullanılabilir."
 }
 
 select_login_shell() {
@@ -117,6 +136,34 @@ validate_existing_user() {
   info "$USERNAME zaten mevcut; yeniden oluşturulmadı."
 }
 
+require_subid_allocation() {
+  local useradd_help
+
+  useradd_help="$(LC_ALL=C useradd --help)" || die "useradd seçenekleri okunamadı."
+  [[ "$useradd_help" == *--add-subids-for-system* ]] ||
+    die "Bu useradd sürümü --add-subids-for-system seçeneğini desteklemiyor."
+  [[ -f /etc/subuid && -f /etc/subgid ]] ||
+    die "Otomatik aralık ayırmak için /etc/subuid ve /etc/subgid dosyaları gerekli."
+}
+
+verify_subid_ranges() {
+  local uid file
+
+  uid="$(id -u "$USERNAME")"
+  for file in /etc/subuid /etc/subgid; do
+    if ! awk -F: -v user="$USERNAME" -v uid="$uid" '
+      $1 == user || $1 == uid {
+        if (NF != 3 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ ||
+            $2 < 1 || $3 < 1 || $2 + $3 > 4294967295) exit 1
+        found = 1
+      }
+      END { if (!found) exit 1 }
+    ' "$file"; then
+      die "$USERNAME için $file dosyasında geçerli aralık bulunamadı."
+    fi
+  done
+}
+
 user_create_account() {
   local -a options=(-m -d "$USER_HOME" -s "$LOGIN_SHELL" -U -c "$USER_GECOS")
 
@@ -126,6 +173,10 @@ user_create_account() {
   fi
 
   [[ "$ACCOUNT_TYPE" != system ]] || options+=(--system)
+  if [[ "$ALLOCATE_SUBIDS" -eq 1 ]]; then
+    require_subid_allocation
+    options+=(--add-subids-for-system)
+  fi
   useradd "${options[@]}" "$USERNAME"
   USER_CREATED=1
 }
@@ -156,6 +207,16 @@ user_configure_password() {
 
   echo "$USERNAME için parola belirleniyor:"
   passwd "$USERNAME" || die "$USERNAME parolası belirlenemedi."
+}
+
+enable_user_linger() {
+  [[ "$ENABLE_LINGER" -eq 1 ]] || return 0
+
+  loginctl enable-linger "$USERNAME" ||
+    die "$USERNAME için linger etkinleştirilemedi."
+  [[ "$(loginctl show-user "$USERNAME" --property=Linger --value)" == yes ]] ||
+    die "$USERNAME için linger durumu doğrulanamadı."
+  info "$USERNAME için linger etkin."
 }
 
 print_ssh_key_instructions() {
@@ -190,6 +251,9 @@ main() {
     print_ssh_key_instructions
   fi
   user_create_account
+  if [[ "$ALLOCATE_SUBIDS" -eq 1 ]]; then
+    verify_subid_ranges
+  fi
   user_prepare_home
   if [[ "$ACCOUNT_TYPE" == login ]]; then
     # Let the web server traverse the user's home to serve public_html.
@@ -198,6 +262,7 @@ main() {
       user_configure_password
     fi
   fi
+  enable_user_linger
   print_completion_summary
 }
 

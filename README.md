@@ -124,6 +124,15 @@ yönetir. Kurulumdan sonra kayıtları `sudo quadlet-rollout user add` ve
 Port değişiyorsa, yeni portu firewall’da aç ve mevcut SSH oturumunu kapatmadan
 önce ikinci bir terminalden bağlantıyı dene.
 
+Rootless Podman gibi UID/GID eşlemesi kullanan servisler için sistem hesabını
+`sudo ./shman.sh --user mail-user --system --subids` ile oluştur.
+`useradd --add-subids-for-system` desteği varsa `/etc/subuid` ve `/etc/subgid`
+aralıkları hesap oluşturulurken ayrılır. Mevcut hesapta komut aralıkları kontrol
+eder ve korur. Eksik veya geçersiz eşleme varsa hata verir.
+
+Hesabın systemd kullanıcı servislerini oturum açılmadan çalıştırmak için
+komuta `--linger` ekle. Shman `loginctl` ile linger'ı açıp durumunu doğrular.
+
 ### SSH anahtarını KeePassXC’de saklama
 
 `keepassxc-cli` kuruluysa ve açılmış veritabanları arasında mevcut bir
