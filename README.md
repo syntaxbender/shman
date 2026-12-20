@@ -52,35 +52,37 @@ alan adlarına ait sertifikaları Certbot ile alır.
 sunucusu yayınlarken `sudo ./shman.sh --config server firewall` menüsünden
 TCP ve UDP 53'ü birlikte açabilirsin.
 
-### Rootless ACME-DNS ve Nginx
+### ACME-DNS sunucusunu Quadlet Rollout ile dağıtma
 
-Sunucuda ilk Quadlet dağıtımından önce ACME-DNS hesabını ve ayarlarını hazırla.
-`--listen-ip` için `ip -4 address` çıktısında görünen, gelen DNS trafiğini
-karşılayan arayüzün adresini kullan. NAT arkasında bu adres özel IP olabilir.
+Shman ile host paketlerini, rootless servis hesabını ve güvenlik duvarını
+hazırla. Rollout'un webhook sertifikası HTTP-01 ile alınır. Webhook alan adını
+sunucuya yönlendir ve TCP 80, 443 ile DNS için TCP ve UDP 53 erişimini sağla.
 
 ```bash
-sudo ./shman.sh --install server --podman --nginx --certbot --acme-dns-client
+sudo ./shman.sh --install server --base --firewall --podman --nginx --certbot
 sudo ./shman.sh --user acme-dns --system --subids --linger
-sudo ./shman.sh --config server acme-dns --domain example.com --listen-ip 192.0.2.10
+sudo ./shman.sh --config server firewall
+ip -4 address
 ```
 
-Shman, [Quadlet Services şablonunu](https://github.com/syntaxbender/quadlet-services/blob/7758dfc60e146947675348149b44cf129d9fc53e/nginx/stream/acme-dns.conf.example)
-indirir, SHA-256 değerini doğrular ve şu dosyaları sunucuda hazırlar.
+Rollout'u bir kez kur. `192.0.2.10` yerine DNS trafiğini karşılayan arayüzün
+yerel IPv4 adresini kullan. Varsa diğer servis hesaplarını komutun sonuna ekle.
 
-| Dosya | İçerik |
-| --- | --- |
-| `/etc/nginx/stream-conf.d/acme-dns.conf` | Seçilen IPv4 adresinde TCP ve UDP 53’ten `127.0.0.1:1053` adresine yönlendirme |
-| `~acme-dns/containers/acme-dns/acme-dns.env` | Quadlet’in kullandığı DNS bölgesi, ad sunucusu ve SOA sorumlu adresi |
+```bash
+sudo ./shman.sh --install server --rollout \
+  --domain deploy.example.com --email ops@example.com \
+  --acme-dns-domain example.com --acme-dns-listen-ip 192.0.2.10 acme-dns
+```
 
-`example.com` için varsayılan değerler `auth.example.com`, `ns-acme.example.com`
-ve `postmaster.example.com`. Bunları sırasıyla `--zone`, `--nsname` ve
-`--nsadmin` ile değiştirebilirsin. Ortam dosyası değiştiğinde Shman daha önce
-dağıtılmış ACME-DNS servisini kendi hesabıyla yeniden başlatır.
+Shman parametreleri doğrudan [Quadlet Rollout](https://github.com/syntaxbender/quadlet-rollout)
+kurulumuna iletir. Rollout DNS ayarlarını hazırlar. `quadlet-services` deposuna
+`DEPLOY_URL`, `DEPLOY_SIGNING_KEY` ve `DEPLOY_STATUS_TOKEN` secret'larını ekle.
+`rollout-notify` iş akışını çalıştırdığında Rollout, ACME-DNS konteynerini
+ve Nginx TCP/UDP 53 yönlendirmesini dağıtır.
 
 DNS sağlayıcında `ns-acme.example.com` için sunucunun genel IPv4 adresine
 bir A kaydı ve `auth.example.com` için `ns-acme.example.com` hedefine bir NS
-kaydı oluştur. Sunucu ve sağlayıcı güvenlik duvarlarında TCP ve UDP 53 açık
-olmalı. Rollout'a `acme-dns` kullanıcısını ekle ve Quadlet dağıtımını çalıştır.
+kaydı oluştur.
 
 ### Posta alan adını ACME-DNS'e kaydetme
 
@@ -89,6 +91,7 @@ Shman'ın `--acme-dns-client` seçeneği istemciyi `/usr/local/bin/acme-dns-clie
 yoluna kurar.
 
 ```bash
+sudo ./shman.sh --install server --acme-dns-client
 sudo acme-dns-client register -d mail.example.com -s http://127.0.0.1:18081
 ```
 
@@ -127,12 +130,12 @@ Shman WAN firewall’u aktifse kullanacağın posta portlarını da
 
 ```bash
 sudo ./shman.sh --install server --rollout \
-  --domain deploy.example.com --email ops@example.com ccrstack acme-dns
+  --domain deploy.example.com --email ops@example.com ccrstack
 ```
 
 Shman, [quadlet-rollout deposunu](https://github.com/syntaxbender/quadlet-rollout)
 geçici bir dizine klonlar ve parametreleri mevcut `install.sh` betiğine iletir.
-Varsayılan kaynak v2 commit'i `b99045a`. Başka bir dal, etiket veya commit için
+Varsayılan kaynak v2 commit'i `eddadbf`. Başka bir dal, etiket veya commit için
 `--rollout` seçeneğinin hemen ardından `--rollout-ref REF` ver. Rollout'un
 `--repo` seçeneği deploy edilecek konfigürasyon reposunu seçer.
 

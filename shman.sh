@@ -7,7 +7,7 @@ source "$REPO_ROOT/lib/common.sh"
 
 SERVER_FEATURES=(
   ssh firewall fwknop-prepare fwknop-finalize
-  nginx-site nginx-default acme-dns certificate php-pool node-service
+  nginx-site nginx-default certificate php-pool node-service
   forgejo swap zram zsh oci
 )
 CLIENT_FEATURES=(ssh-key fwknop-exchange)
@@ -73,10 +73,6 @@ config_help() {
       description="Nginx reverse proxy sitesi oluşturur."
       ;;
     nginx-default) description="Varsayılan Nginx sitesini ve fallback TLS sertifikasını hazırlar." ;;
-    acme-dns)
-      options='--domain ALAN_ADI --listen-ip IPV4 [--zone DNS_ALANI] [--nsname NS_ADI] [--nsadmin SOA_ADI]'
-      description="ACME-DNS Quadlet ortamını ve Nginx TCP/UDP 53 yönlendirmesini hazırlar."
-      ;;
     certificate)
       options='--domains ALAN_ADI[,ALAN_ADI...] [--web-server nginx|apache]'
       description="Certbot ile sertifika alır veya yeniler. Varsayılan web sunucusu nginx."
@@ -137,7 +133,7 @@ configure() {
         -h|--help) config_help "$scope" "$feature"; return ;;
       esac
       case "$feature" in
-        nginx-site|acme-dns|certificate|node-service|forgejo|swap) ;;
+        nginx-site|certificate|node-service|forgejo|swap) ;;
         *) (( $# == 0 )) || die "$feature komut satırı seçeneği almıyor. Yardım: ./shman.sh --config $scope $feature --help" ;;
       esac
       SHMAN_USAGE="./shman.sh --config $scope $feature" \
