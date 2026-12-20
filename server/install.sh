@@ -71,7 +71,7 @@ Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
   --podman           Podman ve rootless bağımlılıkları
   --nginx            Nginx, varsayılan TLS sertifikası ve TCP/UDP stream yapılandırması
   --apache           Apache
-  --certbot          Certbot ve Nginx/Apache eklentileri
+  --certbot          Certbot ve seçili veya kurulu web sunucularının eklentileri
   --acme-dns-client  Certbot için ACME-DNS istemcisi
   --forgejo          Forgejo binary, kullanıcı ve dizinleri
   --emailwiz         Emailwiz posta sunucusu kurulumu ve yapılandırması
@@ -325,13 +325,31 @@ install_apache() {
 }
 
 install_certbot() {
-  [[ "$INSTALL_CERTBOT" -eq 1 ]] || return 0
+  local with_nginx=$INSTALL_NGINX with_apache=$INSTALL_APACHE
+  local -a packages=()
 
-  log "Certbot ve web server eklentileri kuruluyor."
-  apt_install certbot python3-certbot-nginx python3-certbot-apache
-  nginx_prepare_tls_files || die "Certbot'un Nginx için sağladığı TLS dosyaları hazırlanamadı."
+  # Web sunucusu seçilmemişse --certbot mevcut APT kurulumlarını kullanır.
+  if (( !with_nginx && !with_apache )); then
+    (( INSTALL_CERTBOT )) || return 0
+    package_is_installed nginx && with_nginx=1
+    package_is_installed apache2 && with_apache=1
+  fi
+
+  if (( INSTALL_CERTBOT )); then
+    packages+=(certbot)
+  elif ! package_is_installed certbot; then
+    return 0
+  fi
+
+  (( with_nginx )) && packages+=(python3-certbot-nginx)
+  (( with_apache )) && packages+=(python3-certbot-apache)
+  log "Kurulacak paketler: ${packages[*]}"
+  apt_install "${packages[@]}"
+  if (( with_nginx )); then
+    nginx_prepare_tls_files || die "Certbot'un Nginx için sağladığı TLS dosyaları hazırlanamadı."
+  fi
   run_needrestart
-  log "Certbot kuruldu." "success"
+  log "Certbot paketleri hazır." "success"
 }
 
 install_acme_dns_client() (
@@ -566,4 +584,6 @@ main() {
   install_emailwiz
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

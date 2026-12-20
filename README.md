@@ -43,6 +43,21 @@ Sunucu seçenekleri `--base`, `--ssh`, `--firewall`, `--fwknop`, `--node` (20.x)
 `--all` standart kurulum seçeneklerini seçer. ACME-DNS istemcisi, Emailwiz ve
 Rollout kendi seçenekleriyle kurulur.
 
+`--certbot` temiz bir sunucuda yalnızca Certbot'u ve bağımlılıklarını kurar.
+`--nginx` veya `--apache` seçildiğinde Certbot kuruluysa ya da aynı komutta
+isteniyorsa Shman seçilen sunucunun eklentisini de kurar. Web sunucusunu
+önceden kurduysan `--certbot` APT ile kurulu Nginx ve Apache paketlerini
+algılar. Nginx TLS dosyaları yalnızca Nginx eklentisiyle birlikte hazırlanır.
+
+```bash
+# Nginx ve Certbot'u birlikte kur
+sudo ./shman.sh --install server --nginx --certbot
+
+# Alternatif olarak önce Certbot'u, sonra Nginx'i kur
+sudo ./shman.sh --install server --certbot
+sudo ./shman.sh --install server --nginx
+```
+
 `--nginx` temiz kurulumda paketle gelen karşılama sitesini devre dışı bırakır.
 Quadlet Services'in varsayılan HTTPS sitesi için `/etc/nginx/ssl/nginx.crt`
 ve `/etc/nginx/ssl/nginx.key` dosyalarını sunucuda bir kez oluşturur. Bu
