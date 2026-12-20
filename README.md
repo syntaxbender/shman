@@ -52,20 +52,51 @@ alan adlarına ait sertifikaları Certbot ile alır.
 sunucusu yayınlarken `sudo ./shman.sh --config server firewall` menüsünden
 TCP ve UDP 53'ü birlikte açabilirsin.
 
-### Certbot için ACME-DNS istemcisi
+### Rootless ACME-DNS ve Nginx
+
+Sunucuda ilk Quadlet dağıtımından önce ACME-DNS hesabını ve ayarlarını hazırla.
+`--listen-ip` için `ip -4 address` çıktısında görünen, gelen DNS trafiğini
+karşılayan arayüzün adresini kullan. NAT arkasında bu adres özel IP olabilir.
 
 ```bash
-sudo ./shman.sh --install server --certbot --acme-dns-client
+sudo ./shman.sh --install server --podman --nginx --certbot --acme-dns-client
+sudo ./shman.sh --user acme-dns --system --subids --linger
+sudo ./shman.sh --config server acme-dns --domain example.com --listen-ip 192.0.2.10
 ```
 
-Certbot zaten kuruluysa yalnızca `--acme-dns-client` ver. Shman, yayın arşivini
-SHA-256 ile doğrulayıp istemciyi `/usr/local/bin/acme-dns-client` yoluna kurar.
-ACME-DNS ayağa kalktığında alan adını API adresiyle kaydet ve istemcinin verdiği
-`_acme-challenge` CNAME kaydını DNS sağlayıcına ekle. Örnekte API, sunucunun
-loopback adresinde 18081 numaralı porta bağlanmış durumda.
+Shman, [Quadlet Services şablonunu](https://github.com/syntaxbender/quadlet-services/blob/7758dfc60e146947675348149b44cf129d9fc53e/nginx/stream/acme-dns.conf.example)
+indirir, SHA-256 değerini doğrular ve şu dosyaları sunucuda hazırlar.
+
+| Dosya | İçerik |
+| --- | --- |
+| `/etc/nginx/stream-conf.d/acme-dns.conf` | Seçilen IPv4 adresinde TCP ve UDP 53’ten `127.0.0.1:1053` adresine yönlendirme |
+| `~acme-dns/containers/acme-dns/acme-dns.env` | Quadlet’in kullandığı DNS bölgesi, ad sunucusu ve SOA sorumlu adresi |
+
+`example.com` için varsayılan değerler `auth.example.com`, `ns-acme.example.com`
+ve `postmaster.example.com`. Bunları sırasıyla `--zone`, `--nsname` ve
+`--nsadmin` ile değiştirebilirsin. Ortam dosyası değiştiğinde Shman daha önce
+dağıtılmış ACME-DNS servisini kendi hesabıyla yeniden başlatır.
+
+DNS sağlayıcında `ns-acme.example.com` için sunucunun genel IPv4 adresine
+bir A kaydı ve `auth.example.com` için `ns-acme.example.com` hedefine bir NS
+kaydı oluştur. Sunucu ve sağlayıcı güvenlik duvarlarında TCP ve UDP 53 açık
+olmalı. Rollout'a `acme-dns` kullanıcısını ekle ve Quadlet dağıtımını çalıştır.
+
+### Posta alan adını ACME-DNS'e kaydetme
+
+ACME-DNS çalışmaya başladığında sunucudaki yerel API üzerinden bir kez kaydol.
+Shman'ın `--acme-dns-client` seçeneği istemciyi `/usr/local/bin/acme-dns-client`
+yoluna kurar.
 
 ```bash
 sudo acme-dns-client register -d mail.example.com -s http://127.0.0.1:18081
+```
+
+İstemcinin verdiği `_acme-challenge.mail.example.com` CNAME kaydını DNS
+sağlayıcına ekle. Kayıt yayıldığında aşağıdaki komutla doğrula.
+
+```bash
+sudo acme-dns-client check -d mail.example.com
 ```
 
 ### Emailwiz posta sunucusu
