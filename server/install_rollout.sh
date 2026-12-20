@@ -4,6 +4,8 @@ set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=../lib/common.sh
 source "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../lib/packages.sh
+source "$REPO_ROOT/lib/packages.sh"
 
 repository=https://github.com/syntaxbender/quadlet-rollout.git
 ref=eddadbff29af5e3d0f659e66d6b8c7d89b1effd2
@@ -28,7 +30,13 @@ case "${1:-}" in
 esac
 
 require_root
-require_commands git mktemp rm
+require_commands mktemp rm
+if ! command -v git >/dev/null || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+  require_command apt-get
+  apt_update
+  apt_install git ca-certificates
+fi
+require_command git
 
 checkout="$(mktemp -d /tmp/shman-rollout.XXXXXXXX)"
 trap 'rm -rf -- "$checkout"' EXIT

@@ -23,9 +23,11 @@ kullanıcıyla çalıştır.
 
 ## Kurulum
 
-[Sunucu installer’ı](server/install.sh) Bash, APT ve `needrestart` gerektirir.
-`needrestart` eksikse önce `sudo apt-get update` ve `sudo apt-get install needrestart` çalıştır.
-İhtiyaç duyduğun kurulum seçeneklerini birlikte verebilirsin.
+[Sunucu paket kurulumu](server/install.sh) Bash ve APT gerektirir.
+Shman önce paket listesini günceller ve `--base` seçilmemiş olsa bile eksik
+`needrestart` ve `date` araçlarını kurar. MySQL seçildiyse parola istemeden önce
+`debconf-set-selections` aracını da hazırlar. `--base` ayrıca sistem paketlerini
+günceller ve genel sunucu araçlarını yükler. Kurulum seçeneklerini birlikte verebilirsin.
 
 ```bash
 # Sunucuda örnek paket seçimi
@@ -133,7 +135,8 @@ sudo ./shman.sh --install server --rollout \
   --domain deploy.example.com --email ops@example.com ccrstack
 ```
 
-Shman, [quadlet-rollout deposunu](https://github.com/syntaxbender/quadlet-rollout)
+Shman, klonlama için Git veya sistemin CA sertifikaları eksikse önce
+`git` ve `ca-certificates` paketlerini kurar. [Quadlet Rollout deposunu](https://github.com/syntaxbender/quadlet-rollout)
 geçici bir dizine klonlar ve parametreleri mevcut `install.sh` betiğine iletir.
 Varsayılan kaynak v2 commit'i `eddadbf`. Başka bir dal, etiket veya commit için
 `--rollout` seçeneğinin hemen ardından `--rollout-ref REF` ver. Rollout'un

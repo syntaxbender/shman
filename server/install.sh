@@ -149,6 +149,22 @@ parse_arguments() {
     die "--certbot-authenticator yalnızca --emailwiz ile kullanılabilir."
 }
 
+prepare_install_dependencies() {
+  local -a missing=()
+
+  command -v date >/dev/null || missing+=(coreutils)
+  command -v needrestart >/dev/null || missing+=(needrestart)
+  if (( INSTALL_MYSQL )) && ! command -v debconf-set-selections >/dev/null; then
+    missing+=(debconf)
+  fi
+
+  if (( ${#missing[@]} )); then
+    info "Eksik kurulum bağımlılıkları yükleniyor: ${missing[*]}"
+    apt_install "${missing[@]}"
+  fi
+  require_commands date needrestart
+}
+
 run_needrestart() {
   needrestart -r a
 }
@@ -182,7 +198,7 @@ install_base() {
     curl wget gnupg gnupg2 net-tools dnsutils debconf-utils build-essential \
     git nano vim git-lfs lsb-release ca-certificates software-properties-common \
     openssl uuid-runtime iproute2 iputils-ping netcat-openbsd lsof htop unzip \
-    needrestart traceroute tcpdump jq tree zip tar rsync gettext-base \
+    traceroute tcpdump jq tree zip tar rsync gettext-base \
     unattended-upgrades
   run_needrestart
   log "Temel sunucu araçları kuruldu." "success"
@@ -527,9 +543,10 @@ install_ssh() {
 main() {
   parse_arguments "$@"
   require_root
-  require_commands apt-get date needrestart
-  collect_mysql_password
+  require_command apt-get
   apt_update
+  prepare_install_dependencies
+  collect_mysql_password
   install_base
   install_node
   install_postgresql
