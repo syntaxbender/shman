@@ -193,7 +193,7 @@ install_base() {
   [[ "$INSTALL_BASE" -eq 1 ]] || return 0
 
   log "Temel sunucu araçları kuruluyor."
-  apt-get upgrade -y
+  apt-get upgrade --with-new-pkgs -y
   apt_install \
     curl wget gnupg gnupg2 net-tools dnsutils debconf-utils build-essential \
     git nano vim git-lfs lsb-release ca-certificates software-properties-common \
