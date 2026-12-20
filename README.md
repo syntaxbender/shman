@@ -101,8 +101,16 @@ sudo acme-dns-client check -d mail.example.com
 
 ### Emailwiz posta sunucusu
 
+Önce `/etc/mailname` dosyasına ilk posta alan adını (örneğin `example.com`)
+yaz ve `mail.example.com` DNS kaydını sunucuya yönlendir. Ardından iki kurulum
+yönteminden birini seç.
+
 ```bash
+# HTTP-01 (varsayılan, TCP/80 erişimi gerekir)
 sudo ./shman.sh --install server --emailwiz
+
+# DNS-01 (yukarıdaki ACME-DNS kayıt ve CNAME kontrolünden sonra)
+sudo ./shman.sh --install server --emailwiz --certbot-authenticator dns-acme
 ```
 
 Shman [Emailwiz deposunu](https://github.com/syntaxbender/emailwiz) geçici bir
@@ -110,9 +118,8 @@ dizine klonlar ve kendi kurulum scriptini çalıştırır. Emailwiz, Postfix,
 Dovecot ve OpenDKIM’i kurup yapılandırır. Alan adları ve posta kutuları
 kurulumdan sonra `emailwizctl` ile yönetilir.
 
-Sunucuda Ubuntu 22.04 veya üstü gerekir. Önce `/etc/mailname` dosyasına ilk
-posta alan adını yaz ve `mail.<alan-adı>` DNS kaydını sunucuya yönlendir.
-Varsayılan Let's Encrypt HTTP-01 doğrulaması için TCP/80 erişilebilir olmalı.
+Emailwiz için Ubuntu 22.04 veya üstü gerekir. `--certbot-authenticator`
+yalnızca Emailwiz'in posta sertifikası için geçerlidir.
 Shman WAN firewall’u aktifse kullanacağın posta portlarını da
 `sudo ./shman.sh --config server firewall` üzerinden aç.
 

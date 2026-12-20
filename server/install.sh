@@ -30,6 +30,7 @@ INSTALL_PHP=0
 INSTALL_NODE=0
 INSTALL_FORGEJO=0
 INSTALL_EMAILWIZ=0
+EMAILWIZ_ARGS=()
 INSTALL_FIREWALL=0
 INSTALL_FWKNOP=0
 INSTALL_ZRAM=0
@@ -74,6 +75,7 @@ Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
   --acme-dns-client  Certbot için ACME-DNS istemcisi
   --forgejo          Forgejo binary, kullanıcı ve dizinleri
   --emailwiz         Emailwiz posta sunucusu kurulumu ve yapılandırması
+  --certbot-authenticator METOT  Emailwiz için http-01 (varsayılan) veya dns-acme
   --firewall         iptables kalıcılık paketleri
   --fwknop           FWKnop server ve firewall bağımlılıkları
   --zram             ZRAM generator ve kernel modülü
@@ -122,6 +124,13 @@ parse_arguments() {
       --node) INSTALL_NODE=1 ;;
       --forgejo) INSTALL_FORGEJO=1 ;;
       --emailwiz) INSTALL_EMAILWIZ=1 ;;
+      --certbot-authenticator)
+        case "${2:-}" in
+          http-01|dns-acme) EMAILWIZ_ARGS=(--certbot-authenticator "$2") ;;
+          *) die "--certbot-authenticator için http-01 veya dns-acme seç." ;;
+        esac
+        shift
+        ;;
       --firewall) INSTALL_FIREWALL=1 ;;
       --fwknop) INSTALL_FWKNOP=1 ;;
       --zram) INSTALL_ZRAM=1 ;;
@@ -136,6 +145,8 @@ parse_arguments() {
     esac
     shift
   done
+  (( INSTALL_EMAILWIZ || ${#EMAILWIZ_ARGS[@]} == 0 )) ||
+    die "--certbot-authenticator yalnızca --emailwiz ile kullanılabilir."
 }
 
 run_needrestart() {
@@ -407,7 +418,7 @@ install_emailwiz() (
 
   cd -- "$checkout"
   log "Emailwiz kuruluyor ($(git rev-parse --short HEAD))."
-  sh ./emailwiz.sh || die "Emailwiz kurulumu başarısız oldu."
+  sh ./emailwiz.sh "${EMAILWIZ_ARGS[@]}" || die "Emailwiz kurulumu başarısız oldu."
   log "Emailwiz kuruldu. Posta yönetimi için emailwizctl kullan." "success"
 )
 
