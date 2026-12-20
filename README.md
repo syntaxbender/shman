@@ -41,6 +41,12 @@ Sunucu seçenekleri `--base`, `--ssh`, `--firewall`, `--fwknop`, `--node` (20.x)
 `--all` standart kurulum seçeneklerini seçer. ACME-DNS istemcisi, Emailwiz ve
 Rollout kendi seçenekleriyle kurulur.
 
+`--nginx` temiz kurulumda paketle gelen karşılama sitesini devre dışı bırakır.
+Quadlet Services'in varsayılan HTTPS sitesi için `/etc/nginx/ssl/nginx.crt`
+ve `/etc/nginx/ssl/nginx.key` dosyalarını sunucuda bir kez oluşturur. Bu
+kendi imzalı sertifika yalnızca varsayılan site içindir. Rollout uygulama
+alan adlarına ait sertifikaları Certbot ile alır.
+
 `--nginx` TCP/UDP stream modülünü kurar ve ana `stream` bloğunda
 `/etc/nginx/stream-conf.d/*.conf` dosyalarını etkinleştirir. Yetkili DNS
 sunucusu yayınlarken `sudo ./shman.sh --config server firewall` menüsünden

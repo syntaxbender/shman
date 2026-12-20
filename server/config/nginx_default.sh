@@ -34,21 +34,6 @@ prepare_web_assets() {
   install_config_file "$TEMP_INDEX" /var/www/html/index.html 0644 root root /var/backups/shman/nginx-html
 }
 
-prepare_fallback_certificate() {
-  install -d -m 0755 /etc/nginx/ssl
-
-  if [[ -f /etc/nginx/ssl/nginx.key && -f /etc/nginx/ssl/nginx.crt ]]; then
-    echo "Fallback TLS sertifikası zaten mevcut."
-    return 0
-  fi
-
-  openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
-    -keyout /etc/nginx/ssl/nginx.key \
-    -out /etc/nginx/ssl/nginx.crt \
-    -subj "/C=/ST=/L=/O=/OU=/CN=/emailAddress="
-  chmod 0600 /etc/nginx/ssl/nginx.key
-}
-
 render_default_config() {
   TEMP_CONFIG="$(mktemp /etc/nginx/sites-available/.default.XXXXXX)"
 
@@ -99,7 +84,7 @@ main() {
   require_commands mktemp install chmod systemctl ln cp mv rm mkdir readlink
   detect_server_ip
   prepare_web_assets
-  prepare_fallback_certificate
+  nginx_prepare_fallback_certificate
   render_default_config
   nginx_install_site "$TEMP_CONFIG" "$TARGET_CONFIG" "$ENABLED_CONFIG"
   echo "Nginx default config uygulandı."

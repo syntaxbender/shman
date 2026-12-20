@@ -68,7 +68,7 @@ Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
   --mysql            MySQL Server
   --php              PHP ve PHP-FPM
   --podman           Podman ve rootless bağımlılıkları
-  --nginx            Nginx ve TCP/UDP stream yapılandırması
+  --nginx            Nginx, varsayılan TLS sertifikası ve TCP/UDP stream yapılandırması
   --apache           Apache
   --certbot          Certbot ve Nginx/Apache eklentileri
   --acme-dns-client  Certbot için ACME-DNS istemcisi
@@ -279,6 +279,7 @@ install_nginx() {
 
   log "Nginx kuruluyor."
   apt_install nginx libnginx-mod-stream gettext-base curl wget openssl
+  nginx_prepare_fallback_certificate
   if ((fresh_install)); then
     nginx_disable_packaged_default || die "Nginx paketinin varsayılan sitesi devre dışı bırakılamadı."
   fi

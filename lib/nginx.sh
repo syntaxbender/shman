@@ -22,6 +22,34 @@ nginx_disable_packaged_default() {
   fi
 }
 
+nginx_prepare_fallback_certificate() (
+  local directory=/etc/nginx/ssl
+  local key="$directory/nginx.key" certificate="$directory/nginx.crt"
+  local staging
+
+  if [[ -s "$key" && -s "$certificate" ]]; then
+    return 0
+  fi
+  if [[ -e "$key" || -L "$key" || -e "$certificate" || -L "$certificate" ]]; then
+    die "$directory içinde eksik veya boş bir nginx.key/nginx.crt çifti var. Mevcut dosyaları kontrol et."
+  fi
+
+  mkdir -p -- "$directory"
+  umask 077
+  staging="$(mktemp -d "$directory/.shman-tls.XXXXXXXX")"
+  trap 'rm -rf -- "$staging"' EXIT
+  openssl req -x509 -nodes -days 3650 -newkey rsa:2048 -subj /CN=localhost \
+    -keyout "$staging/nginx.key" -out "$staging/nginx.crt"
+  chmod 0644 "$staging/nginx.crt"
+
+  # Aynı anda çalışan başka bir kurulumun dosyalarını ezme.
+  ln -T -- "$staging/nginx.key" "$key"
+  if ! ln -T -- "$staging/nginx.crt" "$certificate"; then
+    [[ ! "$key" -ef "$staging/nginx.key" ]] || rm -- "$key"
+    die "Nginx için varsayılan TLS sertifikası kurulamadı."
+  fi
+)
+
 nginx_prepare_tls_files() {
   local certbot_dir=/usr/lib/python3/dist-packages
   local config_dir=/etc/letsencrypt
