@@ -7,7 +7,7 @@ source "$REPO_ROOT/lib/common.sh"
 # shellcheck source=../lib/packages.sh
 source "$REPO_ROOT/lib/packages.sh"
 
-repository=https://github.com/syntaxbender/quadlet-rollout.git
+source "$REPO_ROOT/lib/repository.sh"
 ref=eddadbff29af5e3d0f659e66d6b8c7d89b1effd2
 
 usage() {
@@ -30,26 +30,4 @@ case "${1:-}" in
 esac
 
 require_root
-require_commands mktemp rm
-if ! command -v git >/dev/null || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
-  require_command apt-get
-  apt_update
-  apt_install git ca-certificates
-fi
-require_command git
-
-checkout="$(mktemp -d /tmp/shman-rollout.XXXXXXXX)"
-trap 'rm -rf -- "$checkout"' EXIT
-
-info 'Quadlet Rollout deposu klonlanıyor.'
-git clone --quiet --no-checkout -- "$repository" "$checkout"
-if ! revision="$(git -C "$checkout" rev-parse --verify --quiet --end-of-options "$ref^{commit}")"; then
-  revision="$(git -C "$checkout" rev-parse --verify --quiet --end-of-options "refs/remotes/origin/$ref^{commit}")" ||
-    die "Rollout referansı bulunamadı: $ref"
-fi
-
-git -C "$checkout" -c core.hooksPath=/dev/null checkout --quiet --detach "$revision"
-cd -- "$checkout"
-[[ -f install.sh ]] || die "Seçilen rollout sürümünde install.sh bulunamadı."
-info "Quadlet Rollout kurulumu çalıştırılıyor (${revision:0:12})."
-bash ./install.sh "$@"
+run_repository_installer quadlet-rollout "$ref" install.sh yes "$@"
