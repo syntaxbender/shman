@@ -39,8 +39,8 @@ sudo ./shman.sh --install client --ssh --fwknop
 
 Sunucu seçenekleri `--base`, `--ssh`, `--firewall`, `--fwknop`, `--node` (20.x),
 `--postgresql` (17), `--mysql`, `--php`, `--podman`, `--nginx`, `--apache`,
-`--certbot`, `--acme-dns-client`, `--forgejo`, `--zram`, `--zsh` ve `--emailwiz`.
-`--all` standart kurulum seçeneklerini seçer. ACME-DNS istemcisi, Emailwiz ve
+`--certbot`, `--acme-dns-client`, `--forgejo`, `--zram`, `--zsh`, `--fail2ban` ve `--emailwiz`.
+`--all` standart kurulum seçeneklerini seçer. ACME-DNS istemcisi, Fail2ban, Emailwiz ve
 Rollout kendi seçenekleriyle kurulur.
 
 `--certbot` temiz bir sunucuda yalnızca Certbot'u ve bağımlılıklarını kurar.
@@ -121,27 +121,128 @@ sudo acme-dns-client check -d mail.example.com
 
 ### Emailwiz posta sunucusu
 
-Önce `/etc/mailname` dosyasına ilk posta alan adını (örneğin `example.com`)
-yaz ve `mail.example.com` DNS kaydını sunucuya yönlendir. Ardından iki kurulum
-yönteminden birini seç.
+Shman, [Emailwiz](https://github.com/syntaxbender/emailwiz) reposunu geçici bir
+dizine klonlar, doğrulanmış `4a0b6f5` sürümünü seçer ve argümanları
+doğrudan `emailwiz.sh` betiğine iletir. Çıkış kodunu korur ve klonu temizler.
+`--emailwiz` ilk seçenek olmalı. Farklı bir dal, etiket veya commit için hemen
+ardından `--emailwiz-ref REF` kullan. Yardım ve önizleme de seçilen sürümden gelir.
 
 ```bash
-# HTTP-01 (varsayılan, TCP/80 erişimi gerekir)
-sudo ./shman.sh --install server --emailwiz
-
-# DNS-01 (yukarıdaki ACME-DNS kayıt ve CNAME kontrolünden sonra)
-sudo ./shman.sh --install server --emailwiz --certbot-authenticator dns-acme
+./shman.sh --install server --emailwiz --help
+./shman.sh --install server --emailwiz --mode quadlet --user emailwiz \
+  --render-dir ./emailwiz-preview
 ```
 
-Shman [Emailwiz deposunu](https://github.com/syntaxbender/emailwiz) geçici bir
-dizine klonlar ve kendi kurulum scriptini çalıştırır. Emailwiz, Postfix,
-Dovecot ve OpenDKIM’i kurup yapılandırır. Alan adları ve posta kutuları
-kurulumdan sonra `emailwizctl` ile yönetilir.
+Önizleme yalnızca `emailwiz.container` ve `emailwiz.conf` üretir. Git, CA
+sertifikaları ve GitHub bağlantısı gerekir. Root veya hazır servis hesabı gerekmez.
 
-Emailwiz için Ubuntu 22.04 veya üstü gerekir. `--certbot-authenticator`
-yalnızca Emailwiz'in posta sertifikası için geçerlidir.
-Shman WAN firewall’u aktifse kullanacağın posta portlarını da
-`sudo ./shman.sh --config server firewall` üzerinden aç.
+| Mod | Emailwiz'in yaptığı işlem |
+| --- | --- |
+| `host` (varsayılan) | Postfix ve Dovecot'u doğrudan Ubuntu'ya kurar. |
+| `quadlet` | Kullanıcı birimini kurar, sağlık kontrolü geçince Nginx Stream dosyasını etkinleştirir. |
+| `quadlet-rollout` | Host dosyalarını hazırlar. Servisi ve Nginx tanımını Rollout dağıtır. |
+
+**Host kurulumu.** Ubuntu 22.04 ve üzeri için örnek komut.
+
+```bash
+sudo ./shman.sh --install server --emailwiz --mode host --domain example.com
+```
+
+**Quadlet hazırlığı.** Her iki Quadlet seçeneğinde Linux hesabını önceden
+hazırla. Ayrı bir ana grubu ve `/home/emailwiz` dizini olmalı. Hesabı ve
+grubu yalnız bu servise ayır. Aşağıdaki örnekler ACME-DNS kullanır, önce
+`mail.example.com` kaydını ve CNAME doğrulamasını tamamla.
+
+```bash
+sudo ./shman.sh --install server --podman --nginx --certbot --acme-dns-client
+sudo ./shman.sh --user emailwiz --system --subids --linger
+sudo ./shman.sh --config server firewall
+```
+
+**Kurulum öncesi kontrol.** Her iki Quadlet modunda da otomatik çalışır.
+`--check` ile yalnızca denetim yapabilirsin. Rollout için modu
+`quadlet-rollout` seç. Bilinen eksikler kurulumu durdurur. `UNKNOWN`,
+yerel kuralın belirlenemediği ve elle kontrol gerektiği anlamına gelir.
+Sağlayıcının dış firewall'u bu denetimin kapsamı dışındadır.
+
+```bash
+sudo ./shman.sh --install server --emailwiz --mode quadlet --user emailwiz \
+  --domain example.com --certbot-authenticator dns-acme --check
+```
+
+**Bağımsız Quadlet** için erişilebilir bir imaj gerekir.
+
+```bash
+sudo ./shman.sh --install server --emailwiz --mode quadlet --user emailwiz \
+  --domain example.com --hostname mail.example.com --certbot-authenticator dns-acme
+```
+
+**Rollout** kullanıyorsan bağımsız kurulum adımını atla. Önce aşağıdaki
+komutla sunucuyu hazırla.
+
+```bash
+sudo ./shman.sh --install server --emailwiz --mode quadlet-rollout --user emailwiz \
+  --domain example.com --hostname mail.example.com --certbot-authenticator dns-acme
+```
+
+`quadlet-services/archive/` altındaki tanımlar pasiftir. Yayın zamanı
+`quadlet-containers/emailwiz/.config/containers/systemd/emailwiz.container`
+ve `nginx/stream/emailwiz.conf` kökteki etkin dizinlere birlikte taşınır.
+`sudo quadlet-rollout user add emailwiz` mevcut Linux hesabını Rollout'a
+kaydeder ve son dağıtımı hemen başlatabilir. Host hazırlığı bu komutu çağırmaz.
+
+**Ortak ayarlar**
+
+| Parametre | Kullanım |
+| --- | --- |
+| `--certbot-authenticator` | `http-01` varsayılan, TCP/80 gerekir. `dns-acme` için önceden kayıtlı `--acme-dns-client /usr/local/bin/acme-dns-client` kullanılabilir. `dns-cloudflare` için `--cloudflare-credentials /root/cloudflare.ini` gerekir (0600). |
+| `--cert-dir /dizin` | Var olan `fullchain.pem` ve `privkey.pem` kullanılır. Certbot seçenekleri ile birlikte verilmez. |
+| `--with-spamassassin`, `--without-spamassassin` | Gelen posta filtrelemesi varsayılan olarak kapalı. |
+| `--with-pop3`, `--without-pop3` | Yalnız POP3S (995) isteğe bağlı, varsayılan kapalı. |
+| `--data-dir` | Hostta sanal posta kökü `/var/vmail`. Quadlet'te varsayılan `/home/emailwiz/containers/emailwiz`. Altında `database`, `mailboxes`, `queue`, `dkim` ve `spamassassin` kalıcıdır. |
+
+`--image` varsayılanı `ghcr.io/syntaxbender/emailwiz:latest`, `--port-offset`
+varsayılanı `10000`. Nginx varsayılan olarak IPv4 ve IPv6 dinler, istenirse
+`--listen-ip 192.0.2.10` ile tek bir IPv4 adresine bağlanır. Bu üç seçenek
+bağımsız kurulumda ve dosya üretiminde kullanılabilir. Rollout'ta imajı,
+portları ve veri yolunu repodaki dosyalar belirler. POP3S veya veri yolu
+değişirse aynı parametrelerle iki dosyayı tekrar üret. Hesap, alt UID/GID
+aralıkları ve veri dizini sabit tutulmalı. Otomatik veri taşıma yapılmaz.
+
+**Ağ ve güvenlik.** `--nginx` genel stream altyapısını hazırlar. Bağımsız
+modda Emailwiz, Rollout modunda ise Nginx agent'ı mail yönlendirmelerini
+yönetir. Firewall izinleri ayrı `--config server firewall` adımında verilir.
+
+TCP 25 sunucular arası SMTP içindir, STARTTLS isteğe bağlıdır ve AUTH kapalıdır.
+465 ve 993 doğrudan TLS, 587 zorunlu STARTTLS kullanır. 995'i yalnız
+`--with-pop3` ile aç. 110 ve 143 kullanılmaz. Nginx gerçek istemci adresini
+PROXY protokolüyle iletir. Quadlet kurulumunda yerel proxy portlarını yalnız
+Nginx çalışanına açan firewall seçeneğini etkinleştir. Varsayılan çalışan
+`www-data`, yerel hedefler `127.0.0.1` üzerinde 10025, 10465, 10587, 10993
+ve isteğe bağlı 10995'tir. Bu portları WAN'a açma.
+
+İsteğe bağlı Fail2ban kurulumu ve yapılandırması ayrı komutlardır.
+
+```bash
+sudo ./shman.sh --install server --fail2ban
+sudo ./shman.sh --config server emailwiz-fail2ban
+```
+
+**Yönetim ve sertifika yenileme.** Quadlet modlarında Emailwiz,
+`/usr/local/sbin/emailwizctl` ile çağrıyı servis hesabının konteynerine
+iletir. Sanal kutuların her biri ayrı UID/GID alır. Alias aynı kutuyu paylaşır.
+
+```bash
+sudo emailwizctl system version
+sudo emailwizctl user add info@example.com
+sudo emailwizctl user list
+```
+
+Quadlet için `/etc/emailwiz/` altında `owner.conf`, `mail.env` ve
+`tls/` yerel kalır. Yalnız seçili sertifika ve anahtar konteynere salt
+okunur bağlanır. Certbot yenileme kancası eşleşen sertifikayı doğrular ve
+çalışan servisi yeniden yükler. Harici sertifikayı değiştirdikten sonra
+`sudo /etc/letsencrypt/renewal-hooks/deploy/emailwiz` çalıştır.
 
 ### Quadlet Rollout
 
