@@ -32,6 +32,7 @@ INSTALL_FORGEJO=0
 INSTALL_EMAILWIZ=0
 EMAILWIZ_ARGS=()
 INSTALL_FIREWALL=0
+INSTALL_FAIL2BAN=0
 INSTALL_FWKNOP=0
 INSTALL_ZRAM=0
 INSTALL_ZSH=0
@@ -77,12 +78,13 @@ Kullanım: ${SHMAN_USAGE:-sudo $0} SEÇENEK...
   --emailwiz         Emailwiz posta sunucusu kurulumu ve yapılandırması
   --certbot-authenticator METOT  Emailwiz için http-01 (varsayılan) veya dns-acme
   --firewall         iptables kalıcılık paketleri
+  --fail2ban         Fail2ban paketini kurar
   --fwknop           FWKnop server ve firewall bağımlılıkları
   --zram             ZRAM generator ve kernel modülü
   --zsh              ZSH ortamı paketleri
   --ssh              OpenSSH server
   --rollout          Quadlet Rollout kurulumunu çağırır (tek başına, ilk seçenek olarak)
-  --all              Standart kurulumlar (Emailwiz, Rollout ve ACME-DNS istemcisi hariç)
+  --all              Standart kurulumlar (Emailwiz, Rollout, Fail2ban ve ACME-DNS istemcisi hariç)
 EOF
 }
 
@@ -132,6 +134,7 @@ parse_arguments() {
         shift
         ;;
       --firewall) INSTALL_FIREWALL=1 ;;
+      --fail2ban) INSTALL_FAIL2BAN=1 ;;
       --fwknop) INSTALL_FWKNOP=1 ;;
       --zram) INSTALL_ZRAM=1 ;;
       --zsh) INSTALL_ZSH=1 ;;
@@ -577,6 +580,7 @@ main() {
   install_acme_dns_client
   install_forgejo
   install_firewall
+  if (( INSTALL_FAIL2BAN )); then apt_install fail2ban python3-systemd; fi
   install_fwknop
   install_zram
   install_zsh

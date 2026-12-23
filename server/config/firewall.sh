@@ -198,6 +198,8 @@ build_filter_ruleset() {
   while IFS= read -r line; do
     if netfilter_is_temporary_spa_rule "$line"; then
       die "Geçici FWKnop izni hâlâ açık. Süresi dolduktan sonra tekrar dene."
+    elif [[ -n $MAIL_PROXY_UID && $line == "-A OUTPUT "* && $line == *"shman-mail-proxy"* ]]; then
+      continue
     elif [[ "$line" == ":$NETFILTER_WAN_CHAIN "* || "$line" == "-A $NETFILTER_WAN_CHAIN "* ]] ||
       netfilter_wan_jump_interface "$line" >/dev/null; then
       continue
@@ -219,6 +221,9 @@ build_filter_ruleset() {
     if [[ "$wan_rules_emitted" -eq 0 && ( "$line" == -A\ * || "$line" == COMMIT ) ]]; then
       printf ':%s - [0:0]\n' "$NETFILTER_WAN_CHAIN" >>"$destination"
       "$emit_wan_rules" >>"$destination"
+      if [[ $family == ipv4 && -n "$MAIL_PROXY_UID" ]]; then
+        printf '%s\n' "-A OUTPUT -o lo -d 127.0.0.1/32 -p tcp -m multiport --dports $MAIL_PROXY_PORTS -m owner ! --uid-owner $MAIL_PROXY_UID -m comment --comment shman-mail-proxy -j REJECT" >>"$destination"
+      fi
       wan_rules_emitted=1
     fi
     printf '%s\n' "$line" >>"$destination"
@@ -494,6 +499,8 @@ TEMP_FILES=()
 TCP_PORTS=()
 UDP_PORTS=()
 DNS_ENABLED=0
+MAIL_PROXY_UID=""
+MAIL_PROXY_PORTS=""
 IPV4_WAN_CANDIDATES=()
 IPV6_WAN_CANDIDATES=()
 declare -A FILE_BACKUPS=()
@@ -575,13 +582,11 @@ echo "  - SSH            (port çalışma sırasında sorulur)"
 echo "  - HTTP           (80)"
 echo "  - HTTPS          (443)"
 echo "  - SMTP inbound   (25)"
-echo "  - SMTP submit    (587)"
+echo "  - SMTP TLS       (465)"
+echo "  - SMTP STARTTLS  (587)"
 echo "  - IMAPS          (993)"
 echo
 echo "KAPALI:"
-echo "  - SMTPS legacy   (465)"
-echo "  - IMAP plain     (143)"
-echo "  - POP3           (110)"
 echo "  - POP3S          (995)"
 echo "  - ICMP/Ping"
 echo "  - IPv6'yı kapatma"
@@ -661,6 +666,28 @@ if ask_default_no "IPv4 ve IPv6 OUTPUT kuralları sıfırlansın mı?"; then
 fi
 }
 
+collect_mail_preferences() {
+  local offset worker port
+  echo "=== MAIL ==="
+  if ask_default_yes "Sunucular arası SMTP açılsın mı? (25)"; then add_tcp_port 25 "SMTP"; fi
+  if ask_default_yes "SMTP TLS açılsın mı? (465)"; then add_tcp_port 465 "SMTP TLS"; fi
+  if ask_default_yes "SMTP zorunlu STARTTLS açılsın mı? (587)"; then add_tcp_port 587 "Submission"; fi
+  if ask_default_yes "IMAPS açılsın mı? (993)"; then add_tcp_port 993 "IMAPS"; fi
+  if ask_default_no "POP3S açılsın mı? (995)"; then add_tcp_port 995 "POP3S"; fi
+
+  # Bind the trusted PROXY protocol entry points to the Nginx worker UID.
+  if ask_default_no "Emailwiz Quadlet için yerel proxy portlarına yalnız Nginx erişsin mi? (IPv4 OUTPUT)"; then
+    read_port "Emailwiz port ofseti" 10000 offset
+    (( offset >= 1024 && offset <= 64540 )) || die "Geçersiz Emailwiz port ofseti."
+    read -rp "Nginx worker kullanıcısı [www-data]: " worker
+    worker=${worker:-www-data}
+    [[ "$worker" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "Geçersiz kullanıcı."
+    MAIL_PROXY_UID=$(id -u "$worker") || die "Nginx worker kullanıcısı bulunamadı."
+    for port in 25 465 587 993; do MAIL_PROXY_PORTS+="${MAIL_PROXY_PORTS:+,}$((offset + port))"; done
+    if [[ " ${TCP_PORTS[*]} " == *" 995 "* ]]; then MAIL_PROXY_PORTS+=",$((offset + 995))"; fi
+  fi
+}
+
 collect_service_preferences() {
 echo
 echo "=== ICMP ==="
@@ -684,38 +711,7 @@ if ask_default_yes "HTTP/HTTPS açılsın mı? (80,443)"; then
 fi
 
 echo
-echo "=== MAIL SMTP ==="
-if ask_default_yes "SMTP inbound açılsın mı? (25)"; then
-  add_tcp_port 25 "SMTP inbound"
-fi
-
-if ask_default_yes "SMTP submission açılsın mı? (587 STARTTLS)"; then
-  add_tcp_port 587 "SMTP submission"
-fi
-
-if ask_default_no "Legacy SMTPS açılsın mı? (465)"; then
-  add_tcp_port 465 "SMTPS legacy"
-fi
-
-echo
-echo "=== MAIL IMAP ==="
-if ask_default_yes "IMAPS açılsın mı? (993 SSL/TLS)"; then
-  add_tcp_port 993 "IMAPS"
-fi
-
-if ask_default_no "Plain IMAP açılsın mı? (143 STARTTLS)"; then
-  add_tcp_port 143 "IMAP STARTTLS"
-fi
-
-echo
-echo "=== MAIL POP3 ==="
-if ask_default_no "POP3 açılsın mı? (110)"; then
-  add_tcp_port 110 "POP3"
-fi
-
-if ask_default_no "POP3S açılsın mı? (995)"; then
-  add_tcp_port 995 "POP3S"
-fi
+collect_mail_preferences
 
 echo
 echo "=== YETKİLİ DNS ==="
@@ -930,4 +926,4 @@ main() {
   echo "Tamamlandı."
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

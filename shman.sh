@@ -6,7 +6,7 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$REPO_ROOT/lib/common.sh"
 
 SERVER_FEATURES=(
-  ssh firewall fwknop-prepare fwknop-finalize
+  ssh firewall emailwiz-fail2ban fwknop-prepare fwknop-finalize
   nginx-site nginx-default certificate php-pool node-service
   forgejo swap zram zsh oci
 )
@@ -66,6 +66,7 @@ config_help() {
   case "$feature" in
     ssh) description="SSH portunu, kullanıcıları ve anahtarla giriş ayarlarını yönetir." ;;
     firewall) description="IPv4 ve IPv6 WAN kurallarını SHMAN_WAN_IN zincirinde ayarlar." ;;
+    emailwiz-fail2ban) description="Postfix ve Dovecot için Fail2ban kurallarını etkinleştirir." ;;
     fwknop-prepare) description="Sunucu GPG anahtarını ve profilin HMAC anahtarını hazırlar." ;;
     fwknop-finalize) description="FWKnop servisini ve geçici WAN SSH erişimini yapılandırır." ;;
     nginx-site)
